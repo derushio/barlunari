@@ -44,6 +44,11 @@ final class Harness {
     private let clock = AdvancingDateProvider()
     /// メニューバーの項目の残り時間。ポップオーバーと同じ `DataChangeNotifier` と除外の保存先を共有する。表示は結果の 1 行に出す。
     private let countdownViewModel: MenuBarCountdownViewModel
+    /// 残り時間のタイトルごとの設定と、以前の形式の選択の保存先。状態の行に、保存されている値を出す。
+    private let countdownTitleSettings: InMemoryCountdownTitleSettingsRepository
+    private let legacyStore: InMemoryLegacyCountdownEventChoicesStore
+    /// `refreshStoreSummary()` が読んだ保存先の値。保存先は actor なので、状態の行は同期で読めるこの値を使う。
+    private var storeSummary = "残り時間に含めないタイトル=0件[] 以前の形式=0件"
     /// `settings open` で作る、設定画面のオフスクリーンのウインドウ。開いている間だけ持つ。
     private var settingsWindow: NSWindow?
     /// click、hover、scroll、key、screenshot の対象のウインドウ。設定を開いている間は設定画面、そうでなければポップオーバー。
@@ -76,9 +81,39 @@ final class Harness {
         case dense
         /// `ColorfulSampleData`。明るい色、暗い色、低彩度の色を含む多数のカレンダーで、色の見やすさを確かめる。
         case colorful
+        /// `SampleData.titleRuleEvents`。同じタイトルの予定、タイトルの一部が同じ予定、末尾に空白のあるタイトルの予定を含む。
+        case titles
     }
 
-    init(dataSet: DataSet = .standard) async {
+    static func events(for dataSet: DataSet) -> [CalendarEvent] {
+        switch dataSet {
+        case .standard: SampleData.monthViewEvents
+        case .dense: SampleData.denseMonthViewEvents
+        case .colorful: ColorfulSampleData.events
+        case .titles: SampleData.titleRuleEvents
+        }
+    }
+
+    /// `--legacy` に渡された予定の ID から、以前の形式の予定ごとの選択を作る。`<予定の ID>` は対象外、`<予定の ID>=on` は対象。
+    /// データにない ID は `DriverError`。
+    static func legacyChoices(dataSet: DataSet, entries: [String]) throws -> LegacyCountdownEventChoices {
+        let events = events(for: dataSet)
+        var choices: [CalendarEvent.Identity: Bool] = [:]
+        for entry in entries {
+            let parts = entry.split(separator: "=", maxSplits: 1).map(String.init)
+            let eventID = parts[0]
+            guard parts.count == 1 || parts[1] == "on" else {
+                throw DriverError.message("--legacy の値は <予定の ID> か <予定の ID>=on である: \(entry)")
+            }
+            guard let event = events.first(where: { $0.id.eventID.rawValue == eventID }) else {
+                throw DriverError.message("--legacy の予定の ID がデータにない: \(eventID)")
+            }
+            choices[event.id] = parts.count == 2
+        }
+        return LegacyCountdownEventChoices(choices: choices)
+    }
+
+    init(dataSet: DataSet = .standard, legacyChoices: LegacyCountdownEventChoices = LegacyCountdownEventChoices()) async {
         // アプリの AppContainer と同じく、保存した週の開始曜日で暦を置き換える DateProvider で包む。保存先はメモリ。
         let firstWeekdayStore = InMemoryFirstWeekdayStore()
         self.firstWeekdayStore = firstWeekdayStore
@@ -88,11 +123,7 @@ final class Harness {
             accounts: dataSet == .colorful ? ColorfulSampleData.accounts : SampleData.accounts,
             calendars: dataSet == .colorful ? ColorfulSampleData.calendars : SampleData.calendars
         )
-        let events: [CalendarEvent] = switch dataSet {
-        case .standard: SampleData.monthViewEvents
-        case .dense: SampleData.denseMonthViewEvents
-        case .colorful: ColorfulSampleData.events
-        }
+        let events = Self.events(for: dataSet)
         let eventRepository = SyncableEventRepository(events: events)
         // 実機では、同期が終わると EventKit が変更通知を送る。サーバーの予定を取り込めたときだけ、同じ通知を送る。
         let sourceRefresher = FakeCalendarSourceRefresher {
@@ -105,8 +136,16 @@ final class Harness {
             NotificationCenter.default.post(name: .calendarStoreDidChange, object: nil)
         }
         let visibility = InMemoryCalendarVisibilityRepository()
-        let countdownSettings = InMemoryCountdownTargetSettingsRepository()
+        let countdownTitleSettings = InMemoryCountdownTitleSettingsRepository()
+        let legacyStore = InMemoryLegacyCountdownEventChoicesStore(choices: legacyChoices)
+        self.countdownTitleSettings = countdownTitleSettings
+        self.legacyStore = legacyStore
         let countdownCalendarSettings = InMemoryCountdownCalendarSettingsRepository()
+        // アプリの AppContainer と同じ組み立て。読み込みのたびに、以前の形式の選択をタイトルの選択へ移す。
+        let migrateEventChoices = MigrateCountdownEventChoicesUseCase(
+            authorizer: authorizer, eventRepository: eventRepository, legacyStore: legacyStore,
+            titleSettingsRepository: countdownTitleSettings, calendarSettingsRepository: countdownCalendarSettings
+        )
         let displayModeStore = InMemoryDisplayModeStore()
         let showDeclinedEventsStore = InMemoryShowDeclinedEventsStore()
         self.showDeclinedEventsStore = showDeclinedEventsStore
@@ -140,9 +179,13 @@ final class Harness {
             listCalendars: listCalendars,
             setCalendarVisibility: setCalendarVisibility,
             loadCountdownPolicy: LoadCountdownTargetPolicyUseCase(
-                settingsRepository: countdownSettings, calendarSettingsRepository: countdownCalendarSettings
+                titleSettingsRepository: countdownTitleSettings,
+                calendarSettingsRepository: countdownCalendarSettings,
+                migrateEventChoices: migrateEventChoices
             ),
-            setCountdownTarget: SetCountdownTargetUseCase(repository: countdownSettings),
+            setCountdownTarget: SetCountdownTargetUseCase(
+                repository: countdownTitleSettings, calendarSettingsRepository: countdownCalendarSettings
+            ),
             workspaceNotificationCenter: workspaceNotificationCenter
         )
         countdownViewModel = MenuBarCountdownViewModel(
@@ -151,8 +194,9 @@ final class Harness {
                 calendarRepository: calendarRepository,
                 eventRepository: eventRepository,
                 visibilityRepository: visibility,
-                settingsRepository: countdownSettings,
+                titleSettingsRepository: countdownTitleSettings,
                 calendarSettingsRepository: countdownCalendarSettings,
+                migrateEventChoices: migrateEventChoices,
                 dateProvider: dateProvider
             ),
             dateProvider: dateProvider,
@@ -170,6 +214,10 @@ final class Harness {
             setCalendarVisibility: setCalendarVisibility,
             loadCountdownCalendarSettings: LoadCountdownCalendarSettingsUseCase(repository: countdownCalendarSettings),
             setCountdownCalendarIncluded: SetCountdownCalendarIncludedUseCase(repository: countdownCalendarSettings),
+            loadCountdownTitleSettings: LoadCountdownTitleSettingsUseCase(
+                repository: countdownTitleSettings, migrateEventChoices: migrateEventChoices
+            ),
+            removeCountdownTitleChoice: RemoveCountdownTitleChoiceUseCase(repository: countdownTitleSettings),
             requestCalendarAccess: requestCalendarAccess,
             openSystemSettings: openSystemSettings,
             changeNotifier: changeNotifier
@@ -453,6 +501,14 @@ final class Harness {
         return "操作対象=\(settingsWindow == nil ? "ポップオーバー" : "設定") 辞退した予定を表示=\(shown)(保存=[\(saved)]) 週の始まり=\(weekday)(保存=[\(savedWeekdays)]) 曜日の見出し=\(header) \(countdownExcludedCalendarsSummary)"
     }
 
+    /// 保存先の値を読み、状態の行の `残り時間に含めないタイトル=N件[タイトル,...]` と `以前の形式=N件` を更新する。
+    /// 保存されている値を出すので、設定画面を開く前でも正しい。タイトルの末尾の空白が分かるよう、タイトルは「」で囲む。
+    func refreshStoreSummary() async {
+        let titles = await countdownTitleSettings.load().excludedTitles
+        let legacy = await legacyStore.load().choices.count
+        storeSummary = "残り時間に含めないタイトル=\(titles.count)件[\(titles.map { "「\($0)」" }.joined(separator: ","))] 以前の形式=\(legacy)件"
+    }
+
     var stateSummary: String {
         let schedule = viewModel.selectedDaySchedule
         let rows = schedule.allDay.count + schedule.blocks.count
@@ -461,7 +517,7 @@ final class Harness {
         let settings = settingsOpener.openedDestinations.isEmpty ? "" : " システム設定=\(settingsOpener.openedDestinations)"
         let hiddenCount = viewModel.calendarFilterSections.flatMap(\.items).filter { !$0.isVisible }.count
         let filter = "\(viewModel.isCalendarFilterOpen ? "開" : "閉")(\(viewModel.calendarFilterPhase) 非表示=\(hiddenCount)件)"
-        return "\(settingsSummary) 設定を開いた=\(footerActions.openSettingsCount)回 終了=\(footerActions.quitCount)回 モード=\(viewModel.displayMode.rawValue) カレンダー一覧=\(filter) 選択日=\(viewModel.selectedDay) 表示月=\(viewModel.displayedMonth) 状態=\(viewModel.phase) 詳細=\(detail) 一覧=\(viewModel.agendaDayCount)日 選択日の件数=\(rows)件(終日\(schedule.allDay.count) 時刻付き\(schedule.blocks.count))\(escape)\(settings)\(rsvpSummary)\(countdownCheckboxSummary) \(menuBarSummary) 回答=\(responder.responses.count)件 回答失敗=\(isRSVPFailing ? "on" : "off") カレンダーで開いた=\(calendarAppOpener.openedEvents.count)件 取得=\(eventRepository.fetchCount)回 同期要求=\(sourceRefresher.refreshCount)回 画像=\(viewModel.monthImageUsage.bytes / 1024 / 1024)MB/\(viewModel.monthImageUsage.weeks)週"
+        return "\(settingsSummary) 設定を開いた=\(footerActions.openSettingsCount)回 終了=\(footerActions.quitCount)回 モード=\(viewModel.displayMode.rawValue) カレンダー一覧=\(filter) 選択日=\(viewModel.selectedDay) 表示月=\(viewModel.displayedMonth) 状態=\(viewModel.phase) 詳細=\(detail) 一覧=\(viewModel.agendaDayCount)日 選択日の件数=\(rows)件(終日\(schedule.allDay.count) 時刻付き\(schedule.blocks.count))\(escape)\(settings)\(rsvpSummary)\(countdownCheckboxSummary) \(storeSummary) \(menuBarSummary) 回答=\(responder.responses.count)件 回答失敗=\(isRSVPFailing ? "on" : "off") カレンダーで開いた=\(calendarAppOpener.openedEvents.count)件 取得=\(eventRepository.fetchCount)回 同期要求=\(sourceRefresher.refreshCount)回 画像=\(viewModel.monthImageUsage.bytes / 1024 / 1024)MB/\(viewModel.monthImageUsage.weeks)週"
     }
 
     // MARK: イベントの合成

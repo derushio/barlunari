@@ -27,11 +27,11 @@ import Testing
 
     func countdown(
         _ events: [CalendarEvent],
-        settings: CountdownTargetSettings = CountdownTargetSettings(),
+        settings: CountdownTitleSettings = CountdownTitleSettings(),
         calendars: CountdownCalendarSettings = CountdownCalendarSettings()
     ) -> NextEventCountdown? {
         NextEventCountdown.next(
-            in: events, policy: CountdownTargetPolicy(events: settings, calendars: calendars),
+            in: events, policy: CountdownTargetPolicy(titles: settings, calendars: calendars),
             at: now, calendar: TestSupport.calendar()
         )
     }
@@ -73,10 +73,10 @@ import Testing
         #expect(countdown([allDay("a")]) == nil)
     }
 
-    @Test func 終日予定は予定ごとの選択があっても数えず時刻付きの予定を選ぶ() {
+    @Test func 終日予定はタイトルの選択があっても数えず時刻付きの予定を選ぶ() {
         let event = allDay("a")
-        var settings = CountdownTargetSettings()
-        settings.set(event.id, isTarget: true)
+        var settings = CountdownTitleSettings()
+        settings.set(event.title, isTarget: true)
         // now は 10/24 12:00、終日予定は 10/25 の 0:00 開始で 12 時間先にあるが、数えない。
         #expect(countdown([event], settings: settings) == nil)
         #expect(countdown([event, timed("t", after: 1800)], settings: settings)?.remainingMinutes == 30)
@@ -85,8 +85,8 @@ import Testing
     @Test func 辞退した予定は設定にかかわらず数えず他の参加状況は判定に使わない() {
         let declined = timed("a", after: 600, attendance: .declined)
         #expect(countdown([declined]) == nil)
-        var settings = CountdownTargetSettings()
-        settings.set(declined.id, isTarget: true)
+        var settings = CountdownTitleSettings()
+        settings.set(declined.title, isTarget: true)
         #expect(countdown([declined], settings: settings) == nil)
         #expect(countdown([timed("a", after: 600, attendance: .needsAction)])?.remainingMinutes == 10)
         #expect(countdown([timed("a", after: 600, attendance: .tentative)])?.remainingMinutes == 10)
@@ -101,14 +101,31 @@ import Testing
     @Test func 対象外にした予定は数えず次の予定を選ぶ() {
         let first = timed("first", after: 600)
         let second = timed("second", after: 1800)
-        var settings = CountdownTargetSettings()
-        settings.set(first.id, isTarget: false)
+        var settings = CountdownTitleSettings()
+        settings.set(first.title, isTarget: false)
         #expect(countdown([first, second], settings: settings)?.remainingMinutes == 30)
-        settings.set(first.id, isTarget: true)
+        settings.set(first.title, isTarget: true)
         #expect(countdown([first, second], settings: settings)?.remainingMinutes == 10)
     }
 
-    @Test func 含めないカレンダーの予定は数えず予定ごとの選択が優先される() {
+    @Test func 同じタイトルの予定はまとめて数えず題が違う予定を選ぶ() {
+        func titled(_ id: String, _ title: String, after seconds: TimeInterval) -> CalendarEvent {
+            CalendarEvent(
+                accountID: account, id: TestSupport.eventID(id), calendarID: work, title: title,
+                schedule: .timed(DateInterval(start: now.addingTimeInterval(seconds), duration: 3600))
+            )
+        }
+        var settings = CountdownTitleSettings()
+        settings.set("朝会", isTarget: false)
+        let events = [
+            titled("a", "朝会", after: 600), titled("b", "朝会", after: 900),
+            titled("c", "朝会の準備", after: 1200), titled("d", "朝会 ", after: 1800),
+        ]
+        #expect(countdown(events, settings: settings)?.remainingMinutes == 20)
+        #expect(countdown(Array(events.prefix(2)), settings: settings) == nil)
+    }
+
+    @Test func 含めないカレンダーの予定は数えずタイトルの選択が優先される() {
         let personal = TestSupport.calendarID("personal")
         let excluded = CountdownCalendarSettings(excludedCalendars: [
             UserCalendar.Identity(accountID: account, calendarID: work),
@@ -119,8 +136,8 @@ import Testing
             schedule: .timed(DateInterval(start: now.addingTimeInterval(1800), duration: 3600))
         )
         #expect(countdown([inWork, inPersonal], calendars: excluded)?.remainingMinutes == 30)
-        var settings = CountdownTargetSettings()
-        settings.set(inWork.id, isTarget: true)
+        var settings = CountdownTitleSettings()
+        settings.set(inWork.title, isTarget: true)
         #expect(countdown([inWork, inPersonal], settings: settings, calendars: excluded)?.remainingMinutes == 10)
     }
 
@@ -129,8 +146,8 @@ import Testing
             UserCalendar.Identity(accountID: account, calendarID: work),
         ])
         let declined = timed("a", after: 600, attendance: .declined)
-        var settings = CountdownTargetSettings()
-        settings.set(declined.id, isTarget: true)
+        var settings = CountdownTitleSettings()
+        settings.set(declined.title, isTarget: true)
         #expect(countdown([declined], settings: settings, calendars: excluded) == nil)
     }
 
@@ -172,54 +189,40 @@ import Testing
     }
 }
 
-@Suite struct CountdownTargetSettingsTests {
-    let account = TestSupport.accountID("a")
-    let work = TestSupport.calendarID("work")
-    let start = TestSupport.date(2026, 10, 24, 14, 0)
-
-    func event(_ id: String, account: AccountID? = nil, calendarID: CalendarID? = nil, allDay: Bool = false) -> CalendarEvent {
-        CalendarEvent(
-            accountID: account ?? self.account, id: TestSupport.eventID(id), calendarID: calendarID ?? work, title: id,
-            schedule: allDay
-                ? .allDay(TestSupport.range(TestSupport.day(2026, 10, 25), days: 1))
-                : .timed(DateInterval(start: start, duration: 3600))
-        )
+@Suite struct CountdownTitleSettingsTests {
+    @Test func 何も選んでいなければ選択も対象外のタイトルもない() {
+        let settings = CountdownTitleSettings()
+        #expect(settings.choice(for: "朝会") == nil)
+        #expect(settings.excludedTitles.isEmpty)
     }
 
-    @Test func 既定は時刻付きが対象で終日が対象外() {
-        let settings = CountdownTargetSettings()
-        #expect(CountdownTargetPolicy(events: settings).isTarget(event("a")))
-        #expect(!CountdownTargetPolicy(events: settings).isTarget(event("a", allDay: true)))
+    @Test func タイトルごとに選び直せて消せる() {
+        var settings = CountdownTitleSettings()
+        settings.set("朝会", isTarget: false)
+        #expect(settings.choice(for: "朝会") == false)
+        settings.set("朝会", isTarget: true)
+        #expect(settings.choice(for: "朝会") == true)
+        settings.remove("朝会")
+        #expect(settings.choice(for: "朝会") == nil)
+        settings.remove("朝会")
+        #expect(settings == CountdownTitleSettings())
     }
 
-    @Test func 辞退した予定の設定値も既定も参加状況に左右されない() {
-        let declined = CalendarEvent(
-            accountID: account, id: TestSupport.eventID("d"), calendarID: work, title: "d",
-            schedule: .timed(DateInterval(start: start, duration: 3600)), attendance: .declined
-        )
-        #expect(CountdownTargetPolicy().isTarget(declined))
-        var settings = CountdownTargetSettings()
-        settings.set(declined.id, isTarget: false)
-        #expect(!CountdownTargetPolicy(events: settings).isTarget(declined))
+    @Test func 一致は完全一致で部分一致と空白の違いと大文字小文字を区別しない() {
+        var settings = CountdownTitleSettings()
+        settings.set("朝会", isTarget: false)
+        #expect(settings.choice(for: "朝会の準備") == nil)
+        #expect(settings.choice(for: "朝会 ") == nil)
+        #expect(settings.choice(for: "") == nil)
+        settings.set("Standup", isTarget: false)
+        #expect(settings.choice(for: "standup") == nil)
     }
 
-    @Test func 選んだ値が既定より優先され何度でも切り替えられる() {
-        var settings = CountdownTargetSettings()
-        let timed = event("a")
-        let allDay = event("b", allDay: true)
-        settings.set(timed.id, isTarget: false)
-        settings.set(allDay.id, isTarget: true)
-        #expect(!CountdownTargetPolicy(events: settings).isTarget(timed))
-        #expect(!CountdownTargetPolicy(events: settings).isTarget(allDay))
-        settings.set(timed.id, isTarget: true)
-        #expect(CountdownTargetPolicy(events: settings).isTarget(timed))
-    }
-
-    @Test func 同じ予定IDでもアカウントとカレンダーが違えば別の予定() {
-        var settings = CountdownTargetSettings()
-        settings.set(event("a").id, isTarget: false)
-        #expect(CountdownTargetPolicy(events: settings).isTarget(event("a", account: TestSupport.accountID("b"))))
-        #expect(CountdownTargetPolicy(events: settings).isTarget(event("a", calendarID: TestSupport.calendarID("personal"))))
+    @Test func 対象外のタイトルだけを自然な順に並べる() {
+        var settings = CountdownTitleSettings()
+        for title in ["Item 10", "Item 2", "zebra", "", "Apple", "対象"] { settings.set(title, isTarget: false) }
+        settings.set("対象", isTarget: true)
+        #expect(settings.excludedTitles == ["", "Apple", "Item 2", "Item 10", "zebra"])
     }
 }
 
@@ -230,11 +233,11 @@ import Testing
     let start = TestSupport.date(2026, 10, 24, 14, 0)
 
     func event(
-        _ id: String, account: AccountID? = nil, calendarID: CalendarID? = nil, allDay: Bool = false,
+        _ id: String, title: String? = nil, account: AccountID? = nil, calendarID: CalendarID? = nil, allDay: Bool = false,
         attendance: AttendanceStatus = .accepted
     ) -> CalendarEvent {
         CalendarEvent(
-            accountID: account ?? self.account, id: TestSupport.eventID(id), calendarID: calendarID ?? work, title: id,
+            accountID: account ?? self.account, id: TestSupport.eventID(id), calendarID: calendarID ?? work, title: title ?? id,
             schedule: allDay
                 ? .allDay(TestSupport.range(TestSupport.day(2026, 10, 25), days: 1))
                 : .timed(DateInterval(start: start, duration: 3600)),
@@ -256,19 +259,19 @@ import Testing
         #expect(!policy.isTargetByDefault(event("a", allDay: true)))
     }
 
-    @Test func 終日の予定は対象になりえず予定ごとの選択とカレンダーの設定にかかわらず対象外() {
+    @Test func 終日の予定は対象になりえずタイトルの選択とカレンダーの設定にかかわらず対象外() {
         let allDay = event("a", allDay: true)
         #expect(CountdownTargetPolicy().canBeTarget(event("t")))
         #expect(!CountdownTargetPolicy().canBeTarget(allDay))
         var policy = CountdownTargetPolicy()
-        policy.choose(allDay.id, isTarget: true)
+        policy.choose(allDay, isTarget: true)
         #expect(!policy.isTarget(allDay))
         #expect(!policy.isTargetByDefault(allDay))
-        // 含めるカレンダーでも、含めないカレンダーでも同じ。選択は保存済みの値のまま残る。
-        var excluded = CountdownTargetPolicy(events: policy.events, calendars: excluding(work))
-        excluded.choose(allDay.id, isTarget: true)
-        #expect(!excluded.isTarget(allDay))
-        #expect(excluded.events.choice(for: allDay.id) == true)
+        #expect(policy.titles.choices.isEmpty)
+        // 含めるカレンダーでも、含めないカレンダーでも同じ。保存済みの選択があっても対象外のまま。
+        let saved = CountdownTitleSettings(choices: [allDay.title: true])
+        #expect(!CountdownTargetPolicy(titles: saved).isTarget(allDay))
+        #expect(!CountdownTargetPolicy(titles: saved, calendars: excluding(work)).isTarget(allDay))
     }
 
     @Test func 含めないカレンダーの予定は既定も対象外になる() {
@@ -279,26 +282,28 @@ import Testing
         #expect(policy.isTarget(event("c", calendarID: personal)))
     }
 
-    @Test func 予定ごとの選択はカレンダーの設定より優先される() {
+    @Test func タイトルの選択はカレンダーの設定より優先される() {
         var policy = CountdownTargetPolicy(calendars: excluding(work))
         let inWork = event("a")
-        policy.choose(inWork.id, isTarget: true)
+        policy.choose(inWork, isTarget: true)
         #expect(policy.isTarget(inWork))
         #expect(!policy.isTargetByDefault(inWork))
+        #expect(policy.titles.choice(for: "a") == true)
         var included = CountdownTargetPolicy()
-        included.choose(inWork.id, isTarget: false)
+        included.choose(inWork, isTarget: false)
         #expect(!included.isTarget(inWork))
+        #expect(included.titles.choice(for: "a") == false)
     }
 
-    @Test func カレンダーの設定を変えても予定ごとの選択は消えない() {
+    @Test func カレンダーの設定を変えてもタイトルの選択は消えない() {
         var calendars = CountdownCalendarSettings()
-        var settings = CountdownTargetSettings()
+        var settings = CountdownTitleSettings()
         let inWork = event("a")
-        settings.set(inWork.id, isTarget: false)
+        settings.set(inWork.title, isTarget: false)
         calendars.exclude(UserCalendar.Identity(accountID: account, calendarID: work))
         calendars.include(UserCalendar.Identity(accountID: account, calendarID: work))
-        let policy = CountdownTargetPolicy(events: settings, calendars: calendars)
-        #expect(policy.events.choice(for: inWork.id) == false)
+        let policy = CountdownTargetPolicy(titles: settings, calendars: calendars)
+        #expect(policy.titles.choice(for: inWork.title) == false)
         #expect(!policy.isTarget(inWork))
     }
 
@@ -309,5 +314,83 @@ import Testing
 
     @Test func 辞退した予定もこの型では参加状況に左右されない() {
         #expect(CountdownTargetPolicy().isTarget(event("a", attendance: .declined)))
+    }
+
+    @Test func 同じタイトルの別の予定と別のカレンダーと別のアカウントの予定がまとめて対象外になる() {
+        var policy = CountdownTargetPolicy()
+        policy.choose(event("a", title: "朝会"), isTarget: false)
+        #expect(!policy.isTarget(event("a", title: "朝会")))
+        // 繰り返しの次の回、新しく作られた同じタイトルの予定。
+        #expect(!policy.isTarget(event("next", title: "朝会")))
+        #expect(!policy.isTarget(event("other-calendar", title: "朝会", calendarID: personal)))
+        #expect(!policy.isTarget(event("other-account", title: "朝会", account: TestSupport.accountID("b"))))
+    }
+
+    @Test func タイトルの一部が同じ予定と末尾に空白があるタイトルと大文字小文字が違うタイトルは対象のまま() {
+        var policy = CountdownTargetPolicy()
+        policy.choose(event("a", title: "朝会"), isTarget: false)
+        for title in ["朝会の準備", "定例の朝会", "朝会 ", " 朝会", "朝", ""] {
+            #expect(policy.isTarget(event("x", title: title)), "「\(title)」は対象のまま")
+        }
+        var latin = CountdownTargetPolicy()
+        latin.choose(event("a", title: "Standup"), isTarget: false)
+        #expect(latin.isTarget(event("b", title: "standup")))
+        #expect(latin.isTarget(event("c", title: "STANDUP")))
+        // 全角と半角も区別する。
+        var width = CountdownTargetPolicy()
+        width.choose(event("a", title: "1on1"), isTarget: false)
+        #expect(width.isTarget(event("b", title: "１on１")))
+    }
+
+    @Test func 正準等価なタイトルは同じタイトルとして扱う() {
+        let composed = "\u{00E9}"
+        let decomposed = "e\u{0301}"
+        #expect(composed.unicodeScalars.count != decomposed.unicodeScalars.count)
+        var policy = CountdownTargetPolicy()
+        policy.choose(event("a", title: composed), isTarget: false)
+        #expect(!policy.isTarget(event("b", title: decomposed)))
+        #expect(policy.titles.choices.count == 1)
+    }
+
+    @Test func タイトルのない予定は空文字列のタイトルとして同じに扱う() {
+        var policy = CountdownTargetPolicy()
+        policy.choose(event("a", title: ""), isTarget: false)
+        #expect(!policy.isTarget(event("b", title: "")))
+        #expect(policy.isTarget(event("c", title: " ")))
+    }
+
+    @Test func 既定と同じ値を選ぶとタイトルの選択が消える() {
+        var policy = CountdownTargetPolicy()
+        let timed = event("a", title: "朝会")
+        policy.choose(timed, isTarget: false)
+        #expect(policy.titles.choice(for: "朝会") == false)
+        policy.choose(timed, isTarget: true)
+        #expect(policy.titles.choices.isEmpty)
+        #expect(policy.isTarget(timed))
+        // 含めないカレンダーでは、既定が対象外。対象を選ぶと保存し、外すと消す。
+        var excluded = CountdownTargetPolicy(calendars: excluding(work))
+        excluded.choose(timed, isTarget: false)
+        #expect(excluded.titles.choices.isEmpty)
+        excluded.choose(timed, isTarget: true)
+        #expect(excluded.titles.choice(for: "朝会") == true)
+        excluded.choose(timed, isTarget: false)
+        #expect(excluded.titles.choices.isEmpty)
+    }
+
+    @Test func 含めないカレンダーで対象を選ぶと含めるカレンダーの同じタイトルの予定も対象のまま() {
+        var policy = CountdownTargetPolicy(calendars: excluding(work))
+        policy.choose(event("a", title: "朝会"), isTarget: true)
+        #expect(policy.isTarget(event("b", title: "朝会", calendarID: work)))
+        #expect(policy.isTarget(event("c", title: "朝会", calendarID: personal)))
+    }
+
+    @Test func 終日の予定にタイトルの選択は保存しない() {
+        var policy = CountdownTargetPolicy()
+        policy.choose(event("a", title: "朝会", allDay: true), isTarget: false)
+        policy.choose(event("a", title: "朝会", allDay: true), isTarget: true)
+        #expect(policy.titles.choices.isEmpty)
+        // 同じタイトルの時刻付きの予定を対象外にしても、終日の予定は対象外のまま。
+        policy.choose(event("b", title: "朝会"), isTarget: false)
+        #expect(!policy.isTarget(event("c", title: "朝会", allDay: true)))
     }
 }

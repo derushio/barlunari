@@ -17,18 +17,27 @@ import Testing
         calendars: [UserCalendar]? = nil,
         events: any CalendarEventRepository,
         visibility: CalendarVisibility = CalendarVisibility(),
-        settings: CountdownTargetSettings = CountdownTargetSettings(),
-        calendarSettings: CountdownCalendarSettings = CountdownCalendarSettings()
+        settings: CountdownTitleSettings = CountdownTitleSettings(),
+        calendarSettings: CountdownCalendarSettings = CountdownCalendarSettings(),
+        legacy: LegacyCountdownEventChoices = LegacyCountdownEventChoices()
     ) -> LoadUpcomingEventsUseCase {
-        LoadUpcomingEventsUseCase(
-            authorizer: FakeCalendarAccessAuthorizer(status: status),
+        let authorizer = FakeCalendarAccessAuthorizer(status: status)
+        let titleRepository = InMemoryCountdownTitleSettingsRepository(settings: settings)
+        let calendarSettingsRepository = InMemoryCountdownCalendarSettingsRepository(settings: calendarSettings)
+        return LoadUpcomingEventsUseCase(
+            authorizer: authorizer,
             calendarRepository: InMemoryCalendarRepository(
                 accounts: accounts ?? [accountA], calendars: calendars ?? [work, personal]
             ),
             eventRepository: events,
             visibilityRepository: InMemoryCalendarVisibilityRepository(visibility: visibility),
-            settingsRepository: InMemoryCountdownTargetSettingsRepository(settings: settings),
-            calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository(settings: calendarSettings),
+            titleSettingsRepository: titleRepository,
+            calendarSettingsRepository: calendarSettingsRepository,
+            migrateEventChoices: MigrateCountdownEventChoicesUseCase(
+                authorizer: authorizer, eventRepository: events,
+                legacyStore: InMemoryLegacyCountdownEventChoicesStore(choices: legacy),
+                titleSettingsRepository: titleRepository, calendarSettingsRepository: calendarSettingsRepository
+            ),
             dateProvider: FixedDateProvider()
         )
     }
@@ -79,15 +88,15 @@ import Testing
     @Test func 設定を一緒に返し残り時間の計算に使える() async throws {
         let first = Fixtures.event("first", calendar: "work", hour: 13)
         let second = Fixtures.event("second", calendar: "work", hour: 15)
-        var settings = CountdownTargetSettings()
-        settings.set(first.id, isTarget: false)
+        var settings = CountdownTitleSettings()
+        settings.set(first.title, isTarget: false)
         let upcoming = try await makeUseCase(events: RecordingEventRepository(events: [first, second]), settings: settings)
             .execute()
-        #expect(upcoming.policy.events == settings)
+        #expect(upcoming.policy.titles == settings)
         #expect(upcoming.countdown(at: now)?.remainingMinutes == 180)
     }
 
-    @Test func 含めないカレンダーの予定は数えず予定ごとの選択が優先される() async throws {
+    @Test func 含めないカレンダーの予定は数えずタイトルの選択が優先される() async throws {
         let inWork = Fixtures.event("work", calendar: "work", hour: 13)
         let inPersonal = Fixtures.event("personal", calendar: "personal", hour: 15)
         let calendarSettings = CountdownCalendarSettings(excludedCalendars: [work.id])
@@ -96,8 +105,8 @@ import Testing
         #expect(upcoming.policy.calendars == calendarSettings)
         #expect(upcoming.countdown(at: now)?.remainingMinutes == 180)
 
-        var settings = CountdownTargetSettings()
-        settings.set(inWork.id, isTarget: true)
+        var settings = CountdownTitleSettings()
+        settings.set(inWork.title, isTarget: true)
         let chosen = try await makeUseCase(events: events, settings: settings, calendarSettings: calendarSettings).execute()
         #expect(chosen.countdown(at: now)?.remainingMinutes == 60)
     }
@@ -105,10 +114,34 @@ import Testing
     @Test func 辞退した予定は設定が対象でも残り時間に数えない() async throws {
         let declined = Fixtures.event("declined", calendar: "work", hour: 13, attendance: .declined)
         let later = Fixtures.event("later", calendar: "work", hour: 15)
-        var settings = CountdownTargetSettings()
-        settings.set(declined.id, isTarget: true)
+        var settings = CountdownTitleSettings()
+        settings.set(declined.title, isTarget: true)
         let upcoming = try await makeUseCase(events: RecordingEventRepository(events: [declined, later]), settings: settings)
             .execute()
+        #expect(upcoming.countdown(at: now)?.remainingMinutes == 180)
+    }
+
+    @Test func 同じタイトルの予定はまとめて数えない() async throws {
+        let first = Fixtures.event("first", calendar: "work", hour: 13, title: "朝会")
+        let sameTitle = Fixtures.event("same", calendar: "personal", hour: 14, title: "朝会")
+        let later = Fixtures.event("later", calendar: "work", hour: 15, title: "朝会の準備")
+        var settings = CountdownTitleSettings()
+        settings.set("朝会", isTarget: false)
+        let upcoming = try await makeUseCase(
+            events: RecordingEventRepository(events: [first, sameTitle, later]), settings: settings
+        ).execute()
+        #expect(upcoming.countdown(at: now)?.remainingMinutes == 180)
+    }
+
+    @Test func 判定を作る前に以前の形式の選択をタイトルの選択へ移す() async throws {
+        let first = Fixtures.event("first", calendar: "work", hour: 13, title: "朝会")
+        let sameTitle = Fixtures.event("same", calendar: "work", hour: 14, title: "朝会")
+        let later = Fixtures.event("later", calendar: "work", hour: 15, title: "準備")
+        let upcoming = try await makeUseCase(
+            events: RecordingEventRepository(events: [first, sameTitle, later]),
+            legacy: LegacyCountdownEventChoices(choices: [first.id: false])
+        ).execute()
+        #expect(upcoming.policy.titles.choices == ["朝会": false])
         #expect(upcoming.countdown(at: now)?.remainingMinutes == 180)
     }
 }
@@ -116,66 +149,384 @@ import Testing
 @Suite struct SetCountdownTargetUseCaseTests {
     let account = SampleData.googleAccount.id
 
-    func identity(_ id: String) -> CalendarEvent.Identity {
-        CalendarEvent.Identity(
-            accountID: account, calendarID: try! CalendarID("work"), eventID: try! EventID(id)
-        )
-    }
-
-    func event(_ id: String, allDay: Bool = false) -> CalendarEvent {
+    func event(_ id: String, title: String? = nil, calendar: String = "work", allDay: Bool = false) -> CalendarEvent {
         let day = try! CalendarDay(year: 2026, month: 10, day: 25)
         return CalendarEvent(
-            accountID: account, id: try! EventID(id), calendarID: try! CalendarID("work"), title: id,
+            accountID: account, id: try! EventID(id), calendarID: try! CalendarID(calendar), title: title ?? id,
             schedule: allDay
                 ? .allDay(try! DayRange(start: day, end: try! CalendarDay(year: 2026, month: 10, day: 26)))
                 : .timed(DateInterval(start: SampleData.now.addingTimeInterval(3600), duration: 3600))
         )
     }
 
-    @Test func 対象にも対象外にも切り替えて保存できる() async throws {
-        let repository = InMemoryCountdownTargetSettingsRepository()
-        let useCase = SetCountdownTargetUseCase(repository: repository)
-        try await useCase.execute(event: identity("a"), isTarget: false)
-        #expect(await repository.load().choice(for: identity("a")) == false)
-        try await useCase.execute(event: identity("a"), isTarget: true)
-        #expect(await repository.load().choice(for: identity("a")) == true)
-        try await useCase.execute(event: identity("b"), isTarget: true)
-        #expect(await repository.load().choice(for: identity("b")) == true)
+    func calendarSettings(excluding calendar: String? = nil) -> InMemoryCountdownCalendarSettingsRepository {
+        InMemoryCountdownCalendarSettingsRepository(settings: CountdownCalendarSettings(
+            excludedCalendars: calendar.map { [UserCalendar.Identity(accountID: account, calendarID: try! CalendarID($0))] } ?? []
+        ))
     }
 
-    @Test func 開始を過ぎた予定の設定も消えない() async throws {
-        let repository = InMemoryCountdownTargetSettingsRepository()
-        let useCase = SetCountdownTargetUseCase(repository: repository)
-        let past = CalendarEvent(
-            accountID: account, id: try EventID("past"), calendarID: try CalendarID("work"), title: "past",
-            schedule: .timed(DateInterval(start: SampleData.now.addingTimeInterval(-7200), duration: 3600))
-        )
-        try await useCase.execute(event: past.id, isTarget: false)
-        try await useCase.execute(event: identity("other"), isTarget: false)
-        #expect(await repository.load().choice(for: past.id) == false)
+    @Test func タイトルを対象外にして保存し同じタイトルの別の予定と別のカレンダーの予定も対象外になる() async throws {
+        let repository = InMemoryCountdownTitleSettingsRepository()
+        let useCase = SetCountdownTargetUseCase(repository: repository, calendarSettingsRepository: calendarSettings())
+        try await useCase.execute(event: event("a", title: "朝会"), isTarget: false)
+        let policy = CountdownTargetPolicy(titles: await repository.load())
+        #expect(await repository.load().choices == ["朝会": false])
+        #expect(!policy.isTarget(event("a", title: "朝会")))
+        #expect(!policy.isTarget(event("next", title: "朝会")))
+        #expect(!policy.isTarget(event("other", title: "朝会", calendar: "personal")))
+    }
+
+    @Test func タイトルの一部が同じ予定と末尾に空白があるタイトルと大文字小文字が違うタイトルは対象のまま() async throws {
+        let repository = InMemoryCountdownTitleSettingsRepository()
+        let useCase = SetCountdownTargetUseCase(repository: repository, calendarSettingsRepository: calendarSettings())
+        try await useCase.execute(event: event("a", title: "Standup"), isTarget: false)
+        let policy = CountdownTargetPolicy(titles: await repository.load())
+        for title in ["Standup の準備", "Standup ", "standup", "Stand"] {
+            #expect(policy.isTarget(event("x", title: title)), "「\(title)」は対象のまま")
+        }
+    }
+
+    @Test func 正準等価なタイトルは同じタイトルとして保存する() async throws {
+        let repository = InMemoryCountdownTitleSettingsRepository()
+        let useCase = SetCountdownTargetUseCase(repository: repository, calendarSettingsRepository: calendarSettings())
+        try await useCase.execute(event: event("a", title: "\u{00E9}"), isTarget: false)
+        try await useCase.execute(event: event("b", title: "e\u{0301}"), isTarget: false)
+        #expect(await repository.load().choices.count == 1)
+        #expect(!CountdownTargetPolicy(titles: await repository.load()).isTarget(event("c", title: "e\u{0301}")))
+    }
+
+    @Test func 既定と同じ値を選ぶと選択が消える() async throws {
+        let repository = InMemoryCountdownTitleSettingsRepository()
+        let useCase = SetCountdownTargetUseCase(repository: repository, calendarSettingsRepository: calendarSettings())
+        try await useCase.execute(event: event("a", title: "朝会"), isTarget: false)
+        try await useCase.execute(event: event("a", title: "朝会"), isTarget: true)
+        #expect(await repository.load() == CountdownTitleSettings())
+    }
+
+    @Test func 含めないカレンダーの予定は対象を選ぶと保存し外すと消す() async throws {
+        let repository = InMemoryCountdownTitleSettingsRepository()
+        let useCase = SetCountdownTargetUseCase(repository: repository, calendarSettingsRepository: calendarSettings(excluding: "work"))
+        try await useCase.execute(event: event("a", title: "朝会"), isTarget: false)
+        #expect(await repository.load() == CountdownTitleSettings())
+        try await useCase.execute(event: event("a", title: "朝会"), isTarget: true)
+        #expect(await repository.load().choices == ["朝会": true])
+        try await useCase.execute(event: event("a", title: "朝会"), isTarget: false)
+        #expect(await repository.load() == CountdownTitleSettings())
+    }
+
+    @Test func 終日の予定は何も保存せず対象外のまま() async throws {
+        let repository = InMemoryCountdownTitleSettingsRepository()
+        let useCase = SetCountdownTargetUseCase(repository: repository, calendarSettingsRepository: calendarSettings())
+        try await useCase.execute(event: event("a", title: "朝会", allDay: true), isTarget: true)
+        #expect(await repository.load() == CountdownTitleSettings())
+        #expect(!CountdownTargetPolicy().isTarget(event("a", title: "朝会", allDay: true)))
     }
 
     @Test func 保存に失敗したら投げて変更を保存しない() async {
         struct SaveFailure: Error {}
-        let repository = InMemoryCountdownTargetSettingsRepository(error: SaveFailure())
-        let useCase = SetCountdownTargetUseCase(repository: repository)
+        let repository = InMemoryCountdownTitleSettingsRepository(error: SaveFailure())
+        let useCase = SetCountdownTargetUseCase(repository: repository, calendarSettingsRepository: calendarSettings())
         await #expect(throws: SaveFailure.self) {
-            try await useCase.execute(event: identity("a"), isTarget: false)
+            try await useCase.execute(event: event("a"), isTarget: false)
         }
-        #expect(await repository.load() == CountdownTargetSettings())
+        #expect(await repository.load() == CountdownTitleSettings())
     }
 
     @Test func 読み込みは保存した設定を返す() async {
-        var initial = CountdownTargetSettings()
-        initial.set(identity("a"), isTarget: false)
+        var initial = CountdownTitleSettings()
+        initial.set("朝会", isTarget: false)
         let excluded = CountdownCalendarSettings(excludedCalendars: [
             UserCalendar.Identity(accountID: account, calendarID: try! CalendarID("work")),
         ])
+        let authorizer = FakeCalendarAccessAuthorizer(status: .fullAccess)
+        let titles = InMemoryCountdownTitleSettingsRepository(settings: initial)
         let useCase = LoadCountdownTargetPolicyUseCase(
-            settingsRepository: InMemoryCountdownTargetSettingsRepository(settings: initial),
-            calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository(settings: excluded)
+            titleSettingsRepository: titles,
+            calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository(settings: excluded),
+            migrateEventChoices: MigrateCountdownEventChoicesUseCase(
+                authorizer: authorizer, eventRepository: InMemoryCalendarEventRepository(events: []),
+                legacyStore: InMemoryLegacyCountdownEventChoicesStore(), titleSettingsRepository: titles,
+                calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository(settings: excluded)
+            )
         )
-        #expect(await useCase.execute() == CountdownTargetPolicy(events: initial, calendars: excluded))
+        #expect(await useCase.execute() == CountdownTargetPolicy(titles: initial, calendars: excluded))
+    }
+
+    @Test func 読み込みの前に以前の形式の選択を移す() async {
+        let old = event("old", title: "朝会")
+        let titles = InMemoryCountdownTitleSettingsRepository()
+        let useCase = LoadCountdownTargetPolicyUseCase(
+            titleSettingsRepository: titles,
+            calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository(),
+            migrateEventChoices: MigrateCountdownEventChoicesUseCase(
+                authorizer: FakeCalendarAccessAuthorizer(status: .fullAccess),
+                eventRepository: InMemoryCalendarEventRepository(events: [old]),
+                legacyStore: InMemoryLegacyCountdownEventChoicesStore(choices: LegacyCountdownEventChoices(choices: [old.id: false])),
+                titleSettingsRepository: titles,
+                calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository()
+            )
+        )
+        let policy = await useCase.execute()
+        #expect(!policy.isTarget(event("other", title: "朝会")))
+    }
+}
+
+@Suite struct RemoveCountdownTitleChoiceUseCaseTests {
+    @Test func タイトルの選択を消すとそのタイトルの予定が対象に戻る() async throws {
+        var initial = CountdownTitleSettings()
+        initial.set("朝会", isTarget: false)
+        initial.set("定例", isTarget: false)
+        let repository = InMemoryCountdownTitleSettingsRepository(settings: initial)
+        try await RemoveCountdownTitleChoiceUseCase(repository: repository).execute(title: "朝会")
+        let loaded = await repository.load()
+        #expect(loaded.excludedTitles == ["定例"])
+        let event = CalendarEvent(
+            accountID: SampleData.googleAccount.id, id: try EventID("a"), calendarID: try CalendarID("work"), title: "朝会",
+            schedule: .timed(DateInterval(start: SampleData.now.addingTimeInterval(3600), duration: 3600))
+        )
+        #expect(CountdownTargetPolicy(titles: loaded).isTarget(event))
+    }
+
+    @Test func 保存に失敗したら投げて変更を保存しない() async {
+        struct SaveFailure: Error {}
+        var initial = CountdownTitleSettings()
+        initial.set("朝会", isTarget: false)
+        let repository = InMemoryCountdownTitleSettingsRepository(settings: initial, error: SaveFailure())
+        await #expect(throws: SaveFailure.self) {
+            try await RemoveCountdownTitleChoiceUseCase(repository: repository).execute(title: "朝会")
+        }
+        #expect(await repository.load() == initial)
+    }
+}
+
+@Suite struct MigrateCountdownEventChoicesUseCaseTests {
+    let account = Fixtures.accountA
+    let work = Fixtures.userCalendar("work", hex: "#112233")
+    let personal = Fixtures.userCalendar("personal", hex: "#AABBCC")
+
+    struct TitleLookupFailure: Error {}
+
+    /// 移行の入力と保存先を組み立てる。`legacy` は予定の ID と対象にするかの組。
+    func make(
+        status: CalendarAuthorizationStatus = .fullAccess,
+        events: [CalendarEvent],
+        legacy: [(CalendarEvent, Bool)],
+        titles: CountdownTitleSettings = CountdownTitleSettings(),
+        calendarSettings: CountdownCalendarSettings = CountdownCalendarSettings(),
+        titleError: (any Error)? = nil,
+        lookupError: (any Error)? = nil
+    ) -> (
+        useCase: MigrateCountdownEventChoicesUseCase,
+        titles: InMemoryCountdownTitleSettingsRepository,
+        legacy: InMemoryLegacyCountdownEventChoicesStore
+    ) {
+        let titleRepository = InMemoryCountdownTitleSettingsRepository(settings: titles)
+        let legacyStore = InMemoryLegacyCountdownEventChoicesStore(
+            choices: LegacyCountdownEventChoices(choices: Dictionary(uniqueKeysWithValues: legacy.map { ($0.0.id, $0.1) }))
+        )
+        let useCase = MigrateCountdownEventChoicesUseCase(
+            authorizer: FakeCalendarAccessAuthorizer(status: status),
+            eventRepository: InMemoryCalendarEventRepository(events: events, error: lookupError),
+            legacyStore: legacyStore,
+            titleSettingsRepository: titleRepository,
+            calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository(settings: calendarSettings)
+        )
+        return (useCase, titleRepository, legacyStore)
+    }
+
+    func event(_ id: String, title: String, calendar: String = "work") -> CalendarEvent {
+        Fixtures.event(id, calendar: calendar, hour: 13, title: title)
+    }
+
+    @Test func 対象外にした予定のタイトルが対象外になり同じタイトルの予定も対象外のまま() async {
+        let a = event("a", title: "朝会")
+        let sameTitle = event("b", title: "朝会", calendar: "personal")
+        let m = make(events: [a, sameTitle], legacy: [(a, false)])
+        await m.useCase.execute()
+        let loaded = await m.titles.load()
+        #expect(loaded.choices == ["朝会": false])
+        let policy = CountdownTargetPolicy(titles: loaded)
+        #expect(!policy.isTarget(a))
+        #expect(!policy.isTarget(sameTitle))
+        #expect(!policy.isTarget(event("next", title: "朝会")))
+    }
+
+    @Test func 外れていた予定が対象に戻らず別のタイトルは対象のまま() async {
+        let off = event("off", title: "朝会")
+        let other = event("other", title: "朝会の準備")
+        let m = make(events: [off, other], legacy: [(off, false)])
+        await m.useCase.execute()
+        let policy = CountdownTargetPolicy(titles: await m.titles.load())
+        #expect(!policy.isTarget(off))
+        #expect(policy.isTarget(other))
+    }
+
+    @Test func 同じタイトルに対象外と対象があれば対象外を採る() async {
+        let off = event("off", title: "朝会")
+        let on = event("on", title: "朝会")
+        let m = make(events: [off, on], legacy: [(on, true), (off, false)])
+        await m.useCase.execute()
+        #expect(await m.titles.load().choices == ["朝会": false])
+    }
+
+    @Test func 含めるカレンダーの予定の対象は移さず含めないカレンダーの同じタイトルの予定は対象外のまま() async {
+        let on = event("on", title: "朝会", calendar: "work")
+        let excludedCalendarEvent = event("other", title: "朝会", calendar: "personal")
+        let m = make(
+            events: [on, excludedCalendarEvent], legacy: [(on, true)],
+            calendarSettings: CountdownCalendarSettings(excludedCalendars: [personal.id])
+        )
+        await m.useCase.execute()
+        let loaded = await m.titles.load()
+        #expect(loaded == CountdownTitleSettings())
+        let policy = CountdownTargetPolicy(titles: loaded, calendars: CountdownCalendarSettings(excludedCalendars: [personal.id]))
+        #expect(!policy.isTarget(excludedCalendarEvent))
+        #expect(await m.legacy.load().isEmpty)
+    }
+
+    @Test func 含めないカレンダーの予定の対象は移り同じタイトルの予定が対象になる() async {
+        let on = event("on", title: "朝会", calendar: "personal")
+        let sameTitle = event("same", title: "朝会", calendar: "personal")
+        let calendars = CountdownCalendarSettings(excludedCalendars: [personal.id])
+        let m = make(events: [on, sameTitle], legacy: [(on, true)], calendarSettings: calendars)
+        await m.useCase.execute()
+        let loaded = await m.titles.load()
+        #expect(loaded.choices == ["朝会": true])
+        #expect(CountdownTargetPolicy(titles: loaded, calendars: calendars).isTarget(sameTitle))
+        #expect(await m.legacy.load().isEmpty)
+    }
+
+    @Test func 含めないカレンダーの予定の対象外もそのまま移す() async {
+        let off = event("off", title: "朝会", calendar: "personal")
+        let m = make(
+            events: [off], legacy: [(off, false)],
+            calendarSettings: CountdownCalendarSettings(excludedCalendars: [personal.id])
+        )
+        await m.useCase.execute()
+        #expect(await m.titles.load().choices == ["朝会": false])
+    }
+
+    @Test func 終日の予定の選択は移さず同じタイトルの時刻付きの予定は対象のまま() async throws {
+        let day = try CalendarDay(year: 2026, month: 10, day: 25)
+        let allDay = CalendarEvent(
+            accountID: account.id, id: try EventID("all"), calendarID: try CalendarID("work"), title: "朝会",
+            schedule: .allDay(try DayRange(start: day, end: try CalendarDay(year: 2026, month: 10, day: 26)))
+        )
+        let timed = event("timed", title: "朝会")
+        for isTarget in [false, true] {
+            let m = make(events: [allDay, timed], legacy: [(allDay, isTarget)])
+            await m.useCase.execute()
+            let loaded = await m.titles.load()
+            #expect(loaded == CountdownTitleSettings())
+            #expect(CountdownTargetPolicy(titles: loaded).isTarget(timed))
+            #expect(await m.legacy.load().isEmpty)
+        }
+    }
+
+    @Test func 既定で対象の予定の対象だけがあるタイトルは対象外と対象が混ざっても対象外を採る() async {
+        let off = event("off", title: "朝会")
+        let redundantOn = event("on", title: "朝会")
+        let m = make(events: [off, redundantOn], legacy: [(off, false), (redundantOn, true)])
+        await m.useCase.execute()
+        #expect(await m.titles.load().choices == ["朝会": false])
+    }
+
+    @Test func タイトルの選択がすでにあるタイトルは上書きしない() async {
+        let off = event("off", title: "朝会")
+        let m = make(events: [off], legacy: [(off, false)], titles: CountdownTitleSettings(choices: ["朝会": true]))
+        await m.useCase.execute()
+        #expect(await m.titles.load().choices == ["朝会": true])
+        #expect(await m.legacy.load().isEmpty)
+    }
+
+    @Test func 見つからない予定の選択は捨てて移した選択と一緒に以前の形式から消す() async {
+        let found = event("found", title: "朝会")
+        let missing = event("missing", title: "消えた予定")
+        let m = make(events: [found], legacy: [(found, false), (missing, false)])
+        await m.useCase.execute()
+        #expect(await m.titles.load().choices == ["朝会": false])
+        #expect(await m.legacy.load().isEmpty)
+        #expect(await m.legacy.removedIDs == [[found.id, missing.id]])
+    }
+
+    @Test func 以前の形式が空なら何もしない() async {
+        let m = make(events: [event("a", title: "朝会")], legacy: [])
+        await m.useCase.execute()
+        #expect(await m.titles.updateCount == 0)
+        #expect(await m.legacy.removedIDs.isEmpty)
+    }
+
+    @Test(arguments: [CalendarAuthorizationStatus.notDetermined, .denied])
+    func 完全アクセスでなければ以前の形式を残して何もしない(status: CalendarAuthorizationStatus) async {
+        let a = event("a", title: "朝会")
+        let m = make(status: status, events: [a], legacy: [(a, false)])
+        await m.useCase.execute()
+        #expect(await m.titles.load() == CountdownTitleSettings())
+        #expect(await m.legacy.load().choices == [a.id: false])
+        #expect(await m.legacy.removedIDs.isEmpty)
+    }
+
+    @Test func タイトルを引く処理が投げたら以前の形式を残して何もしない() async {
+        let a = event("a", title: "朝会")
+        let m = make(events: [a], legacy: [(a, false)], lookupError: TitleLookupFailure())
+        await m.useCase.execute()
+        #expect(await m.titles.load() == CountdownTitleSettings())
+        #expect(await m.legacy.load().choices == [a.id: false])
+        #expect(await m.legacy.removedIDs.isEmpty)
+    }
+
+    @Test func タイトルの保存に失敗したら以前の形式を残す() async {
+        struct SaveFailure: Error {}
+        let a = event("a", title: "朝会")
+        let titleRepository = InMemoryCountdownTitleSettingsRepository(error: SaveFailure())
+        let legacyStore = InMemoryLegacyCountdownEventChoicesStore(
+            choices: LegacyCountdownEventChoices(choices: [a.id: false])
+        )
+        let useCase = MigrateCountdownEventChoicesUseCase(
+            authorizer: FakeCalendarAccessAuthorizer(status: .fullAccess),
+            eventRepository: InMemoryCalendarEventRepository(events: [a]),
+            legacyStore: legacyStore, titleSettingsRepository: titleRepository,
+            calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository()
+        )
+        await useCase.execute()
+        #expect(await legacyStore.load().choices == [a.id: false])
+    }
+
+    @Test func 設定の一覧を読む前にも移行する() async {
+        let off = event("off", title: "朝会")
+        let titles = InMemoryCountdownTitleSettingsRepository()
+        let legacyStore = InMemoryLegacyCountdownEventChoicesStore(
+            choices: LegacyCountdownEventChoices(choices: [off.id: false])
+        )
+        let migrate = MigrateCountdownEventChoicesUseCase(
+            authorizer: FakeCalendarAccessAuthorizer(status: .fullAccess),
+            eventRepository: InMemoryCalendarEventRepository(events: [off]),
+            legacyStore: legacyStore, titleSettingsRepository: titles,
+            calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository()
+        )
+        let loaded = await LoadCountdownTitleSettingsUseCase(repository: titles, migrateEventChoices: migrate).execute()
+        #expect(loaded.excludedTitles == ["朝会"])
+        #expect(await legacyStore.load().isEmpty)
+    }
+
+    @Test func 移行は繰り返しても結果が変わらない() async {
+        let a = event("a", title: "朝会")
+        let m = make(events: [a], legacy: [(a, false)])
+        await m.useCase.execute()
+        await m.useCase.execute()
+        #expect(await m.titles.load().choices == ["朝会": false])
+        #expect(await m.titles.updateCount == 1)
+    }
+
+    @Test func 終日の予定は移行しても対象外のまま() async throws {
+        let day = try CalendarDay(year: 2026, month: 10, day: 25)
+        let allDay = CalendarEvent(
+            accountID: account.id, id: try EventID("all"), calendarID: try CalendarID("work"), title: "出張",
+            schedule: .allDay(try DayRange(start: day, end: try CalendarDay(year: 2026, month: 10, day: 26)))
+        )
+        let m = make(events: [allDay], legacy: [(allDay, true)])
+        await m.useCase.execute()
+        #expect(!CountdownTargetPolicy(titles: await m.titles.load()).isTarget(allDay))
     }
 }
 
@@ -191,11 +542,10 @@ import Testing
         #expect(await repository.load().excludedCalendars.isEmpty)
     }
 
-    @Test func カレンダーの設定を変えても予定ごとの選択は変わらない() async throws {
-        var chosen = CountdownTargetSettings()
-        let event = CalendarEvent.Identity(accountID: calendar.accountID, calendarID: calendar.calendarID, eventID: try EventID("a"))
-        chosen.set(event, isTarget: false)
-        let events = InMemoryCountdownTargetSettingsRepository(settings: chosen)
+    @Test func カレンダーの設定を変えてもタイトルの選択は変わらない() async throws {
+        var chosen = CountdownTitleSettings()
+        chosen.set("朝会", isTarget: false)
+        let events = InMemoryCountdownTitleSettingsRepository(settings: chosen)
         let useCase = SetCountdownCalendarIncludedUseCase(repository: InMemoryCountdownCalendarSettingsRepository())
         try await useCase.execute(calendar: calendar, isIncluded: false)
         try await useCase.execute(calendar: calendar, isIncluded: true)

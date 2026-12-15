@@ -4,7 +4,7 @@ import Synchronization
 
 /// 残り時間に含めないカレンダー（アカウントと `CalendarID` の組）を `UserDefaults` に JSON で保存する。
 ///
-/// 予定ごとの設定（`countdownTargets`）とは別のキーに保存する。
+/// タイトルごとの設定（`countdownTitleTargets`）とは別のキーに保存する。
 /// `update` の読み込みから保存までをロックで直列化するため、他の更新は割り込まない。
 public final class UserDefaultsCountdownCalendarSettingsRepository: CountdownCalendarSettingsRepository {
     static let key = "countdownExcludedCalendars"

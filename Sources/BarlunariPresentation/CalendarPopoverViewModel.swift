@@ -137,7 +137,7 @@ public final class CalendarPopoverViewModel {
     /// 保存の前に始まった読み込みの結果は、保存前の出欠を持つため、照合に使わない。
     private var respondedEventGeneration = 0
 
-    /// メニューバーの残り時間の対象にするかの判定（予定ごとの選択とカレンダーごとの設定）。予定の読み込みのたびに読み直す。記号と詳細のチェックボックスの状態に使う。
+    /// メニューバーの残り時間の対象にするかの判定（タイトルごとの選択とカレンダーごとの設定）。予定の読み込みのたびに読み直す。記号と詳細のチェックボックスの状態に使う。
     private var countdownPolicy = CountdownTargetPolicy()
 
     /// 許可を求めている間は `true`。許可のダイアログは 1 つしか出せないため、続けて押されても求め直さない。
@@ -826,7 +826,7 @@ public final class CalendarPopoverViewModel {
         closeDetailIfEventIsGone(id)
     }
 
-    /// 詳細の予定を、メニューバーの残り時間の対象に含めるかを切り替える。
+    /// 詳細の予定のタイトルを、メニューバーの残り時間の対象に含めるかを切り替える。同じタイトルの予定すべてに効く。
     ///
     /// 先に詳細の表示を変えてから保存し、失敗したら元に戻す。保存できたら、メニューバーの表示に伝える。
     /// 予定は読み込み直さない。開始済み、辞退した予定も切り替えられる。対象になりえない予定（終日）と、すでにその状態のときは何もしない。
@@ -836,10 +836,10 @@ public final class CalendarPopoverViewModel {
               countdownPolicy.isTarget(event) != included
         else { return }
         let previous = countdownPolicy
-        countdownPolicy.choose(id, isTarget: included)
+        countdownPolicy.choose(event, isTarget: included)
         invalidateCountdownMarks()
         do {
-            try await setCountdownTarget.execute(event: id, isTarget: included)
+            try await setCountdownTarget.execute(event: event, isTarget: included)
         } catch {
             countdownPolicy = previous
             invalidateCountdownMarks()

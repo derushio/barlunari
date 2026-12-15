@@ -84,7 +84,7 @@ import Testing
         #expect(!settings.isIncludedInCountdown(work.id))
     }
 
-    @Test func カレンダーの設定を変えても予定ごとの選択は消えない() async throws {
+    @Test func カレンダーの設定を変えてもタイトルの選択は消えない() async throws {
         let harness = Harness()
         let popover = await harness.loadedPopover()
         let row = try #require(popover.selectedSection.rows.first { $0.title == "デザインレビュー" })

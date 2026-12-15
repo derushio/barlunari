@@ -65,20 +65,19 @@ private func withIsolatedDefaults<T>(_ body: (UserDefaults) async throws -> T) a
         }
     }
 
-    @Test func 予定ごとの設定とは別のキーに保存し互いに影響しない() async throws {
+    @Test func タイトルごとの設定とは別のキーに保存し互いに影響しない() async throws {
         let id = try identity(TestAccount.a.id, "a")
         #expect(UserDefaultsCountdownCalendarSettingsRepository.key == "countdownExcludedCalendars")
-        #expect(UserDefaultsCountdownCalendarSettingsRepository.key != UserDefaultsCountdownTargetSettingsRepository.key)
+        #expect(UserDefaultsCountdownCalendarSettingsRepository.key != UserDefaultsCountdownTitleSettingsRepository.key)
         await withIsolatedDefaults { defaults in
-            let targets = UserDefaultsCountdownTargetSettingsRepository(defaults: defaults)
-            let eventID = CalendarEvent.Identity(accountID: id.accountID, calendarID: id.calendarID, eventID: try! EventID("e"))
-            await targets.update { $0.set(eventID, isTarget: false) }
+            let targets = UserDefaultsCountdownTitleSettingsRepository(defaults: defaults)
+            await targets.update { $0.set("朝会", isTarget: false) }
             let calendars = UserDefaultsCountdownCalendarSettingsRepository(defaults: defaults)
             await calendars.update { $0.exclude(id) }
             await calendars.update { $0.include(id) }
 
-            #expect(await targets.load().choice(for: eventID) == false)
-            #expect(defaults.data(forKey: UserDefaultsCountdownTargetSettingsRepository.key) != nil)
+            #expect(await targets.load().choice(for: "朝会") == false)
+            #expect(defaults.data(forKey: UserDefaultsCountdownTitleSettingsRepository.key) != nil)
         }
     }
 

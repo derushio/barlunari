@@ -30,3 +30,11 @@ public protocol DateProvider: Sendable {
     var now: Date { get }
     var calendar: Calendar { get }
 }
+
+/// 予定ごとに選んだ残り時間の対象にするかの値の保存先。タイトルごとの選択へ移すためだけに読み、新しい選択は書かない。
+public protocol LegacyCountdownEventChoicesStore: Sendable {
+    func load() async -> LegacyCountdownEventChoices
+
+    /// `ids` の予定の選択を消す。ほかの予定の選択は残し、空になったら保存先ごと消す。
+    func remove(_ ids: Set<CalendarEvent.Identity>) async
+}

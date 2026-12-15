@@ -469,24 +469,22 @@ import Testing
     @Test func 外すと対象外として保存する() async throws {
         let harness = Harness()
         let viewModel = try await openDetail(titled: "デザインレビュー", in: harness)
-        let id = try #require(viewModel.detailEventID)
 
         await viewModel.setIncludedInCountdown(false)
 
         #expect(viewModel.eventDetail?.includedInCountdown == false)
-        #expect(await harness.countdownSettings.load().choices[id] == false)
+        #expect(await harness.countdownSettings.load().choices == ["デザインレビュー": false])
     }
 
-    @Test func 戻すと対象にした設定として保存する() async throws {
+    @Test func 戻すと既定と同じ値なのでタイトルの選択が消える() async throws {
         let harness = Harness()
         let viewModel = try await openDetail(titled: "デザインレビュー", in: harness)
-        let id = try #require(viewModel.detailEventID)
 
         await viewModel.setIncludedInCountdown(false)
         await viewModel.setIncludedInCountdown(true)
 
         #expect(viewModel.eventDetail?.includedInCountdown == true)
-        #expect(await harness.countdownSettings.load().choices[id] == true)
+        #expect(await harness.countdownSettings.load().choices.isEmpty)
     }
 
     @Test func 終日予定は対象にする操作をしても何も保存せず対象外のまま() async throws {
@@ -503,33 +501,31 @@ import Testing
     @Test func 終日予定に保存済みの選択があっても対象外のまま残る() async throws {
         let harness = Harness()
         let allDay = try #require(SampleData.events.first { $0.title == "引っ越し" })
-        try await harness.countdownSettings.update { $0.set(allDay.id, isTarget: true) }
+        try await harness.countdownSettings.update { $0.set(allDay.title, isTarget: true) }
         let viewModel = try await openAllDayDetail(in: harness)
 
         #expect(viewModel.eventDetail?.includedInCountdown == false)
         #expect(viewModel.eventDetail?.canBeCountdownTarget == false)
         // 保存済みの値は消さない。
-        #expect(await harness.countdownSettings.load().choices[allDay.id] == true)
+        #expect(await harness.countdownSettings.load().choices[allDay.title] == true)
     }
 
     @Test func 辞退した予定の設定も切り替えて保存できる() async throws {
         let harness = Harness()
         let viewModel = try await openDetail(titled: "辞退した会議", in: harness)
-        let id = try #require(viewModel.detailEventID)
 
         await viewModel.setIncludedInCountdown(false)
         #expect(viewModel.eventDetail?.includedInCountdown == false)
-        #expect(await harness.countdownSettings.load().choices[id] == false)
+        #expect(await harness.countdownSettings.load().choices["辞退した会議"] == false)
 
         await viewModel.setIncludedInCountdown(true)
         #expect(viewModel.eventDetail?.includedInCountdown == true)
-        #expect(await harness.countdownSettings.load().choices[id] == true)
+        #expect(await harness.countdownSettings.load().choices.isEmpty)
     }
 
     @Test func 開始済みの予定を切り替えても元に戻らない() async throws {
         let harness = Harness()
         let viewModel = try await openDetail(titled: "朝会", in: harness)
-        let id = try #require(viewModel.detailEventID)
 
         await viewModel.setIncludedInCountdown(false)
         #expect(viewModel.eventDetail?.includedInCountdown == false)
@@ -538,7 +534,7 @@ import Testing
         viewModel.reload()
         await viewModel.waitForLoad()
         #expect(viewModel.eventDetail?.includedInCountdown == false)
-        #expect(await harness.countdownSettings.load().choices[id] == false)
+        #expect(await harness.countdownSettings.load().choices["朝会"] == false)
     }
 
     @Test func すでにその状態なら保存しない() async throws {
@@ -574,7 +570,7 @@ import Testing
 
         #expect(viewModel.eventDetail?.includedInCountdown == true)
         #expect(harness.notifier.revision == 0)
-        #expect(await harness.countdownSettings.load() == CountdownTargetSettings())
+        #expect(await harness.countdownSettings.load() == CountdownTitleSettings())
     }
 
     @Test func 読み直しても対象外は残る() async throws {
@@ -585,6 +581,54 @@ import Testing
         viewModel.reload()
         await viewModel.waitForLoad()
 
+        #expect(viewModel.eventDetail?.includedInCountdown == false)
+    }
+
+    @Test func 同じタイトルの別の日と別のカレンダーの予定もまとめて外れ題が違う予定は外れない() async throws {
+        let harness = Harness(events: SampleData.titleRuleEvents)
+        let viewModel = await harness.loadedPopover()
+        viewModel.showDetail(of: try #require(SampleData.titleRuleEvents.first { $0.id.eventID.rawValue == "title-same" }).id)
+        await viewModel.setIncludedInCountdown(false)
+        #expect(await harness.countdownSettings.load().choices == ["朝会": false])
+
+        func included(_ id: String) throws -> Bool? {
+            let event = try #require(SampleData.titleRuleEvents.first { $0.id.eventID.rawValue == id })
+            viewModel.showDetail(of: event.id)
+            return viewModel.eventDetail?.includedInCountdown
+        }
+        #expect(try included("title-same") == false)
+        #expect(try included("busy-1") == false)
+        #expect(try included("title-other-calendar") == false)
+        #expect(try included("title-partial") == true)
+        #expect(try included("title-trailing-space") == true)
+    }
+
+    @Test func 同じタイトルの予定の外した記号がまとめて付く() async throws {
+        let harness = Harness(events: SampleData.titleRuleEvents, displayMode: .month)
+        let viewModel = await harness.loadedPopover()
+        viewModel.showDetail(of: try #require(SampleData.titleRuleEvents.first { $0.id.eventID.rawValue == "title-same" }).id)
+        await viewModel.setIncludedInCountdown(false)
+
+        viewModel.select(SampleData.day(2026, 10, 25))
+        let marks = Dictionary(uniqueKeysWithValues: viewModel.selectedSection.rows.map { ($0.title, $0.countdownMark) })
+        #expect(marks["朝会"] == .excluded)
+        #expect(marks["朝会の準備"] == CountdownMark.none)
+        #expect(marks["朝会 "] == CountdownMark.none)
+        viewModel.select(SampleData.day(2026, 10, 26))
+        #expect(viewModel.selectedSection.rows.first { $0.title == "朝会" }?.countdownMark == .excluded)
+    }
+
+    @Test func 以前の形式で外れていた予定は移行のあとも外れたままで同じタイトルの予定も外れる() async throws {
+        let off = try #require(SampleData.titleRuleEvents.first { $0.id.eventID.rawValue == "title-same" })
+        let harness = Harness(
+            events: SampleData.titleRuleEvents,
+            legacyCountdownChoices: LegacyCountdownEventChoices(choices: [off.id: false])
+        )
+        let viewModel = await harness.loadedPopover()
+
+        #expect(await harness.countdownSettings.load().choices == ["朝会": false])
+        #expect(await harness.legacyCountdownChoices.load().isEmpty)
+        viewModel.showDetail(of: try #require(SampleData.titleRuleEvents.first { $0.id.eventID.rawValue == "title-other-calendar" }).id)
         #expect(viewModel.eventDetail?.includedInCountdown == false)
     }
 

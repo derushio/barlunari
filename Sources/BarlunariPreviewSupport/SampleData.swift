@@ -88,6 +88,15 @@ public enum SampleData {
         timed("overlap-6", personalCalendar, "電話", (2026, 10, 23, 16, 0), (2026, 10, 23, 16, 10)),
     ]
 
+    /// タイトルの完全一致の確認用。`monthViewEvents` の「朝会」（10 月 22 日、仕事のカレンダー）と同じタイトルの予定を、
+    /// 翌朝と別のカレンダーに持つ。タイトルの一部が同じだけの予定と、末尾に空白のあるタイトルの予定も持つ。
+    public static let titleRuleEvents: [CalendarEvent] = monthViewEvents + [
+        timed("title-same", workCalendar, "朝会", (2026, 10, 25, 8, 0), (2026, 10, 25, 8, 15)),
+        timed("title-partial", workCalendar, "朝会の準備", (2026, 10, 25, 8, 30), (2026, 10, 25, 8, 45)),
+        timed("title-trailing-space", workCalendar, "朝会 ", (2026, 10, 25, 9, 0), (2026, 10, 25, 9, 15)),
+        timed("title-other-calendar", personalCalendar, "朝会", (2026, 10, 26, 9, 0), (2026, 10, 26, 9, 15)),
+    ]
+
     /// `denseEvents(in:)` を、月のマス目が表示できる全日（基準日から決まる `WeekTimeline.selectableDayRange`）に作る。
     public static let denseMonthViewEvents: [CalendarEvent] = {
         let timeline = try! WeekTimeline(today: today, firstWeekday: calendar.firstWeekday)
