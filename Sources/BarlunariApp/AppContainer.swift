@@ -23,10 +23,19 @@ final class AppContainer {
         let urlOpener = WorkspaceURLOpener()
         let systemSettingsOpener = WorkspaceSystemSettingsOpener()
         let visibilityRepository = UserDefaultsCalendarVisibilityRepository()
-        // 残り時間の対象にするかの設定。ポップオーバーの詳細で切り替え、メニューバーの表示が読む。
-        let countdownSettingsRepository = UserDefaultsCountdownTargetSettingsRepository()
-        // 残り時間に含めないカレンダーの設定。予定ごとの設定とは別に保存し、設定画面の「残り時間」タブで切り替える。
+        // 残り時間の対象にするかの、タイトルごとの設定。ポップオーバーの詳細で切り替え、メニューバーの表示が読む。
+        let countdownTitleSettingsRepository = UserDefaultsCountdownTitleSettingsRepository()
+        // 残り時間に含めないカレンダーの設定。タイトルごとの設定とは別に保存し、設定画面の「残り時間」タブで切り替える。
         let countdownCalendarSettingsRepository = UserDefaultsCountdownCalendarSettingsRepository()
+        // 予定ごとに選んだ以前の形式の値。読み込みのたびに、タイトルごとの設定へ移す。
+        let migrateCountdownEventChoices = MigrateCountdownEventChoicesUseCase(
+            authorizer: calendarStore,
+            calendarRepository: calendarStore,
+            eventRepository: calendarStore,
+            legacyStore: UserDefaultsLegacyCountdownEventChoicesStore(),
+            titleSettingsRepository: countdownTitleSettingsRepository,
+            calendarSettingsRepository: countdownCalendarSettingsRepository
+        )
         let displayModeStore = UserDefaultsDisplayModeStore()
         let showDeclinedEventsStore = UserDefaultsShowDeclinedEventsStore()
         let launchAtLoginService = SMAppServiceLaunchAtLoginService()
@@ -68,10 +77,14 @@ final class AppContainer {
             listCalendars: listCalendars,
             setCalendarVisibility: setCalendarVisibility,
             loadCountdownPolicy: LoadCountdownTargetPolicyUseCase(
-                settingsRepository: countdownSettingsRepository,
+                titleSettingsRepository: countdownTitleSettingsRepository,
+                calendarSettingsRepository: countdownCalendarSettingsRepository,
+                migrateEventChoices: migrateCountdownEventChoices
+            ),
+            setCountdownTarget: SetCountdownTargetUseCase(
+                repository: countdownTitleSettingsRepository,
                 calendarSettingsRepository: countdownCalendarSettingsRepository
             ),
-            setCountdownTarget: SetCountdownTargetUseCase(repository: countdownSettingsRepository),
             workspaceNotificationCenter: NSWorkspace.shared.notificationCenter
         )
         // メニューバーの項目の残り時間。パネルを開かなくても予定を取得する。ポップオーバーと同じ `changeNotifier` を共有する。
@@ -81,8 +94,9 @@ final class AppContainer {
                 calendarRepository: calendarStore,
                 eventRepository: calendarStore,
                 visibilityRepository: visibilityRepository,
-                settingsRepository: countdownSettingsRepository,
+                titleSettingsRepository: countdownTitleSettingsRepository,
                 calendarSettingsRepository: countdownCalendarSettingsRepository,
+                migrateEventChoices: migrateCountdownEventChoices,
                 dateProvider: dateProvider
             ),
             dateProvider: dateProvider,
@@ -100,6 +114,10 @@ final class AppContainer {
             setCalendarVisibility: setCalendarVisibility,
             loadCountdownCalendarSettings: LoadCountdownCalendarSettingsUseCase(repository: countdownCalendarSettingsRepository),
             setCountdownCalendarIncluded: SetCountdownCalendarIncludedUseCase(repository: countdownCalendarSettingsRepository),
+            loadCountdownTitleSettings: LoadCountdownTitleSettingsUseCase(
+                repository: countdownTitleSettingsRepository, migrateEventChoices: migrateCountdownEventChoices
+            ),
+            removeCountdownTitleChoice: RemoveCountdownTitleChoiceUseCase(repository: countdownTitleSettingsRepository),
             requestCalendarAccess: requestCalendarAccess,
             openSystemSettings: openSystemSettings,
             changeNotifier: changeNotifier

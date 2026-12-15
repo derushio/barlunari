@@ -39,6 +39,13 @@ public struct InMemoryCalendarEventRepository: CalendarEventRepository {
         self.error = error
     }
 
+    public func events(withIDs ids: Set<CalendarEvent.Identity>) async throws -> [CalendarEvent.Identity: CalendarEvent] {
+        if let error { throw error }
+        var found: [CalendarEvent.Identity: CalendarEvent] = [:]
+        for event in items where ids.contains(event.id) { found[event.id] = event }
+        return found
+    }
+
     public func events(in interval: DateInterval, calendars: Set<UserCalendar.Identity>) async throws -> [CalendarEvent] {
         if let error { throw error }
         return items.filter { event in
@@ -185,6 +192,11 @@ public final class SyncableEventRepository: CalendarEventRepository {
         }
     }
 
+    public func events(withIDs ids: Set<CalendarEvent.Identity>) async throws -> [CalendarEvent.Identity: CalendarEvent] {
+        let local = state.withLock { $0.local }
+        return try await InMemoryCalendarEventRepository(events: local).events(withIDs: ids)
+    }
+
     /// `events(in:calendars:)` が呼ばれた回数。
     public var fetchCount: Int { state.withLock { $0.fetchCount } }
 
@@ -197,14 +209,14 @@ public final class SyncableEventRepository: CalendarEventRepository {
     }
 }
 
-/// 保存を失敗させられるインメモリの残り時間の対象の設定の保存先。`setFailure(_:)` で失敗させると、`update` は変更を保存せずに投げる。
-public actor InMemoryCountdownTargetSettingsRepository: CountdownTargetSettingsRepository {
-    private var settings: CountdownTargetSettings
+/// 保存を失敗させられるインメモリの残り時間の対象の、タイトルごとの設定の保存先。`setFailure(_:)` で失敗させると、`update` は変更を保存せずに投げる。
+public actor InMemoryCountdownTitleSettingsRepository: CountdownTitleSettingsRepository {
+    private var settings: CountdownTitleSettings
     private var failure: (any Error)?
     /// 成功した `update` の回数。
     public private(set) var updateCount = 0
 
-    public init(settings: CountdownTargetSettings = CountdownTargetSettings(), error: (any Error)? = nil) {
+    public init(settings: CountdownTitleSettings = CountdownTitleSettings(), error: (any Error)? = nil) {
         self.settings = settings
         self.failure = error
     }
@@ -212,9 +224,9 @@ public actor InMemoryCountdownTargetSettingsRepository: CountdownTargetSettingsR
     /// 以後の `update` を `error` で失敗させる。`nil` で元に戻す。
     public func setFailure(_ error: (any Error)?) { failure = error }
 
-    public func load() async -> CountdownTargetSettings { settings }
+    public func load() async -> CountdownTitleSettings { settings }
 
-    public func update(_ body: @Sendable (inout CountdownTargetSettings) -> Void) async throws {
+    public func update(_ body: @Sendable (inout CountdownTitleSettings) -> Void) async throws {
         if let failure { throw failure }
         body(&settings)
         updateCount += 1
@@ -242,5 +254,23 @@ public actor InMemoryCountdownCalendarSettingsRepository: CountdownCalendarSetti
         if let failure { throw failure }
         body(&settings)
         updateCount += 1
+    }
+}
+
+/// 以前の形式の予定ごとの選択を持つインメモリの保存先。`remove` を呼ばれた回数と、消された ID を記録する。
+public actor InMemoryLegacyCountdownEventChoicesStore: LegacyCountdownEventChoicesStore {
+    private var choices: LegacyCountdownEventChoices
+    /// `remove` で渡された ID を、呼ばれた順に並べたもの。
+    public private(set) var removedIDs: [Set<CalendarEvent.Identity>] = []
+
+    public init(choices: LegacyCountdownEventChoices = LegacyCountdownEventChoices()) {
+        self.choices = choices
+    }
+
+    public func load() async -> LegacyCountdownEventChoices { choices }
+
+    public func remove(_ ids: Set<CalendarEvent.Identity>) async {
+        removedIDs.append(ids)
+        choices = LegacyCountdownEventChoices(choices: choices.choices.filter { !ids.contains($0.key) })
     }
 }

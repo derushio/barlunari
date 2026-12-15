@@ -1,4 +1,5 @@
 import CoreGraphics
+import BarlunariDomain
 import BarlunariPresentation
 import Darwin
 import Foundation
@@ -27,9 +28,9 @@ final class Driver {
     private let harness: Harness
     private var step = 0
 
-    init(directory: URL, dataSet: Harness.DataSet = .standard) async {
+    init(directory: URL, dataSet: Harness.DataSet = .standard, legacyChoices: LegacyCountdownEventChoices = LegacyCountdownEventChoices()) async {
         self.directory = directory
-        harness = await Harness(dataSet: dataSet)
+        harness = await Harness(dataSet: dataSet, legacyChoices: legacyChoices)
     }
 
     /// `chain <コマンド> ; <コマンド> ; ...` は、最後のコマンドの前の操作では、表示が落ち着くまで待たず、PNG も撮らずに次へ進む。
@@ -147,6 +148,7 @@ final class Driver {
             let number = String(format: "%03d", step)
             let shot = try harness.screenshot(to: directory.appendingPathComponent("\(number)-\(label).png"))
             let scale = String(format: "%.1f", shot.scale)
+            await harness.refreshStoreSummary()
             return (
                 "step=\(number) cmd=\"\(command)\" png=\(shot.url.path) px=\(shot.pixelWidth)x\(shot.pixelHeight) "
                     + "pt=\(Int(shot.pointWidth))x\(Int(shot.pointHeight)) scale=\(scale) "

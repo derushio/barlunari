@@ -104,7 +104,7 @@ private struct CountdownSettingsTab: View {
         case .loaded:
             Form {
                 Section {
-                    Text("チェックを外したカレンダーの予定は、メニューバーの残り時間に含めません。予定の詳細のチェックボックスで、予定ごとに選んだ設定が優先されます。")
+                    Text("チェックを外したカレンダーの予定は、メニューバーの残り時間に含めません。予定の詳細のチェックボックスで、タイトルごとに選んだ設定が優先されます。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -115,11 +115,32 @@ private struct CountdownSettingsTab: View {
                         }
                     }
                 }
+                if !viewModel.excludedCountdownTitles.isEmpty {
+                    Section("残り時間に含めないタイトル") {
+                        ForEach(viewModel.excludedCountdownTitles, id: \.self) { title in
+                            titleRow(title)
+                        }
+                    }
+                }
                 if let error = viewModel.countdownError {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
             }
             .formStyle(.grouped)
+        }
+    }
+
+    /// 含めないタイトルの行。タイトルがない予定は「(タイトルなし)」と出す。「含める」を押すと、そのタイトルの選択を消す。
+    /// 合成したクリックが届くよう、`.borderless` でなく `.bordered` のボタンにする。
+    private func titleRow(_ title: String) -> some View {
+        HStack(spacing: 8) {
+            Text(title.isEmpty ? "(タイトルなし)" : title)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer()
+            Button("含める") { Task { await viewModel.includeCountdownTitle(title) } }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
         }
     }
 

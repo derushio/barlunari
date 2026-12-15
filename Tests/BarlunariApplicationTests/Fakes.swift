@@ -48,6 +48,10 @@ actor RecordingEventRepository: CalendarEventRepository {
         requestedIntervals.append(interval)
         return try await base.events(in: interval, calendars: calendars)
     }
+
+    func events(withIDs ids: Set<CalendarEvent.Identity>) async throws -> [CalendarEvent.Identity: CalendarEvent] {
+        try await base.events(withIDs: ids)
+    }
 }
 
 /// `update` の呼び出し回数を数える表示設定のリポジトリ。まとめての切り替えが 1 回の `update` で行われることを確かめる。

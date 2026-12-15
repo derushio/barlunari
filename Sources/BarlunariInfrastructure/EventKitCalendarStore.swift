@@ -105,6 +105,19 @@ public actor EventKitCalendarStore: CalendarRepository, CalendarEventRepository,
         return events
     }
 
+    /// 予定の ID から予定そのものを引く。見つからない予定と、変換できない予定は結果に入れない。予定の内容はログに出さない。
+    public func events(withIDs ids: Set<CalendarEvent.Identity>) async throws -> [CalendarEvent.Identity: CalendarEvent] {
+        try Self.requireFullAccess()
+        var found: [CalendarEvent.Identity: CalendarEvent] = [:]
+        for id in ids {
+            guard let ekEvent = findEvent(id), let value = Self.value(of: ekEvent),
+                  let event = try? mapper.event(from: value)
+            else { continue }
+            found[id] = event
+        }
+        return found
+    }
+
     /// 重複の除去が実機で効いているか、`log` コマンドで確かめるための記録。予定の内容は記録しない。
     private func logFetch(calendarCount: Int, eventCount: Int, withoutUIDCount: Int) {
         Log.calendar.info(

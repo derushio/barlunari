@@ -100,6 +100,15 @@ struct LaunchFailure: Error {}
             setCalendarVisibility: SetCalendarVisibilityUseCase(visibilityRepository: harness.visibility),
             loadCountdownCalendarSettings: LoadCountdownCalendarSettingsUseCase(repository: harness.countdownCalendarSettings),
             setCountdownCalendarIncluded: SetCountdownCalendarIncludedUseCase(repository: harness.countdownCalendarSettings),
+            loadCountdownTitleSettings: LoadCountdownTitleSettingsUseCase(
+                repository: harness.countdownSettings,
+                migrateEventChoices: MigrateCountdownEventChoicesUseCase(
+                    authorizer: harness.authorizer, calendarRepository: harness.calendarRepository, eventRepository: harness.eventRepository,
+                    legacyStore: harness.legacyCountdownChoices, titleSettingsRepository: harness.countdownSettings,
+                    calendarSettingsRepository: harness.countdownCalendarSettings
+                )
+            ),
+            removeCountdownTitleChoice: RemoveCountdownTitleChoiceUseCase(repository: harness.countdownSettings),
             requestCalendarAccess: RequestCalendarAccessUseCase(authorizer: harness.authorizer),
             openSystemSettings: OpenSystemSettingsUseCase(opener: harness.settingsOpener),
             changeNotifier: DataChangeNotifier(),

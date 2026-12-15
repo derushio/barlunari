@@ -33,6 +33,10 @@ actor SnapshotEventRepository: CalendarEventRepository {
         }
         return try await base.events(in: interval, calendars: calendars)
     }
+
+    func events(withIDs ids: Set<CalendarEvent.Identity>) async throws -> [CalendarEvent.Identity: CalendarEvent] {
+        try await base.events(withIDs: ids)
+    }
 }
 
 /// 組み立て済みの ViewModel 群。状態ごとに作り直す。
@@ -55,7 +59,8 @@ struct Fixture {
         rsvpFailure: (any Error)? = nil,
         rsvpOutcome: EventResponseOutcome = .saved,
         hiddenCalendars: [UserCalendar] = [],
-        countdownExcludedCalendars: [UserCalendar] = []
+        countdownExcludedCalendars: [UserCalendar] = [],
+        countdownExcludedTitles: [String] = []
     ) {
         responder = FakeEventResponder(failure: rsvpFailure, outcome: rsvpOutcome)
         let firstWeekdayStore = InMemoryFirstWeekdayStore(value: firstWeekday)
@@ -67,9 +72,16 @@ struct Fixture {
         var hidden = CalendarVisibility()
         hiddenCalendars.forEach { hidden.hide($0.id) }
         let visibility = InMemoryCalendarVisibilityRepository(visibility: hidden)
-        let countdownSettings = InMemoryCountdownTargetSettingsRepository()
+        let countdownSettings = InMemoryCountdownTitleSettingsRepository(
+            settings: CountdownTitleSettings(choices: Dictionary(uniqueKeysWithValues: countdownExcludedTitles.map { ($0, false) }))
+        )
         let countdownCalendarSettings = InMemoryCountdownCalendarSettingsRepository(
             settings: CountdownCalendarSettings(excludedCalendars: Set(countdownExcludedCalendars.map(\.id)))
+        )
+        let migrateEventChoices = MigrateCountdownEventChoicesUseCase(
+            authorizer: authorizer, calendarRepository: calendarRepository, eventRepository: eventRepository,
+            legacyStore: InMemoryLegacyCountdownEventChoicesStore(), titleSettingsRepository: countdownSettings,
+            calendarSettingsRepository: countdownCalendarSettings
         )
         let launchAtLogin = FakeLaunchAtLoginService(isEnabled: true)
         let requestAccess = RequestCalendarAccessUseCase(authorizer: authorizer)
@@ -102,9 +114,13 @@ struct Fixture {
             ),
             setCalendarVisibility: SetCalendarVisibilityUseCase(visibilityRepository: visibility),
             loadCountdownPolicy: LoadCountdownTargetPolicyUseCase(
-                settingsRepository: countdownSettings, calendarSettingsRepository: countdownCalendarSettings
+                titleSettingsRepository: countdownSettings,
+                calendarSettingsRepository: countdownCalendarSettings,
+                migrateEventChoices: migrateEventChoices
             ),
-            setCountdownTarget: SetCountdownTargetUseCase(repository: countdownSettings),
+            setCountdownTarget: SetCountdownTargetUseCase(
+                repository: countdownSettings, calendarSettingsRepository: countdownCalendarSettings
+            ),
             workspaceNotificationCenter: NotificationCenter()
         )
         settings = SettingsViewModel(
@@ -120,6 +136,10 @@ struct Fixture {
             setCalendarVisibility: SetCalendarVisibilityUseCase(visibilityRepository: visibility),
             loadCountdownCalendarSettings: LoadCountdownCalendarSettingsUseCase(repository: countdownCalendarSettings),
             setCountdownCalendarIncluded: SetCountdownCalendarIncludedUseCase(repository: countdownCalendarSettings),
+            loadCountdownTitleSettings: LoadCountdownTitleSettingsUseCase(
+                repository: countdownSettings, migrateEventChoices: migrateEventChoices
+            ),
+            removeCountdownTitleChoice: RemoveCountdownTitleChoiceUseCase(repository: countdownSettings),
             requestCalendarAccess: requestAccess,
             openSystemSettings: openSystemSettings,
             changeNotifier: notifier
@@ -492,6 +512,18 @@ func runSnapshots(outputDirectory: URL) async throws {
         try await markCountdown(fixture, titles: marked)
         try await render(popoverView(fixture), appearance: appearance, to: output(name))
     }
+    // タイトルの完全一致。「朝会」を対象外にすると、別の日と別のカレンダーの同じタイトルの予定に記号が付く。
+    // 「朝会の準備」（一部が同じ）と「朝会 」（末尾に空白）には付かない。
+    for (name, appearance) in [("month-title-marks-light", NSAppearance.Name.aqua), ("month-title-marks-dark", .darkAqua)] {
+        let fixture = Fixture(events: SampleData.titleRuleEvents, displayMode: .month)
+        fixture.popover.reload()
+        await fixture.popover.waitForLoad()
+        fixture.popover.showDetail(of: try eventID(titled: "朝会"))
+        await fixture.popover.setIncludedInCountdown(false)
+        fixture.popover.closeDetail()
+        fixture.popover.showSchedule(of: SampleData.day(2026, 10, 25))
+        try await render(popoverView(fixture), appearance: appearance, to: output(name))
+    }
     // 辞退した予定（10 月 24 日）と未回答の予定（10 月 28 日）を含む日の欄。
     for (name, day, appearance) in [
         ("month-day-declined-light", 24, NSAppearance.Name.aqua), ("month-day-declined-dark", 24, .darkAqua),
@@ -609,6 +641,10 @@ func runSnapshots(outputDirectory: URL) async throws {
         ("settings-countdown", Fixture()),
         ("settings-countdown-excluded", Fixture(
             hiddenCalendars: [SampleData.holidayCalendar], countdownExcludedCalendars: [SampleData.workCalendar]
+        )),
+        // 含めないタイトルの一覧。タイトルのない予定の行（「(タイトルなし)」）と、末尾に空白のあるタイトルを含む。
+        ("settings-countdown-titles", Fixture(
+            accounts: [SampleData.googleAccount], calendars: [SampleData.personalCalendar], countdownExcludedTitles: ["朝会", "定例", "", "1on1", "朝会の準備", "面談 "]
         )),
     ] {
         await fixture.settings.load()

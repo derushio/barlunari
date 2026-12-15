@@ -14,26 +14,26 @@ import Testing
     @Test func 既定どおりの予定には記号を付けない() throws {
         let timed = try event(titled: "デザインレビュー")
         let allDay = try event(titled: "引っ越し")
-        let settings = CountdownTargetSettings()
-        #expect(CountdownMark(timed, policy: CountdownTargetPolicy(events: settings)) == .none)
-        #expect(CountdownMark(allDay, policy: CountdownTargetPolicy(events: settings)) == .none)
+        let settings = CountdownTitleSettings()
+        #expect(CountdownMark(timed, policy: CountdownTargetPolicy(titles: settings)) == .none)
+        #expect(CountdownMark(allDay, policy: CountdownTargetPolicy(titles: settings)) == .none)
     }
 
     @Test func 対象から外した時刻付きの予定には外した記号を付ける() throws {
         let timed = try event(titled: "デザインレビュー")
-        var settings = CountdownTargetSettings()
-        settings.set(timed.id, isTarget: false)
-        #expect(CountdownMark(timed, policy: CountdownTargetPolicy(events: settings)) == .excluded)
+        var settings = CountdownTitleSettings()
+        settings.set(timed.title, isTarget: false)
+        #expect(CountdownMark(timed, policy: CountdownTargetPolicy(titles: settings)) == .excluded)
         #expect(CountdownMark.excluded.symbolName == "clock.badge.xmark")
         #expect(CountdownMark.excluded.label == "残り時間の対象外")
     }
 
-    @Test func 終日の予定は保存済みの選択があっても記号を付けない() throws {
+    @Test func 終日の予定は保存済みのタイトルの選択があっても記号を付けない() throws {
         let allDay = try event(titled: "引っ越し")
         for isTarget in [true, false] {
-            var settings = CountdownTargetSettings()
-            settings.set(allDay.id, isTarget: isTarget)
-            #expect(CountdownMark(allDay, policy: CountdownTargetPolicy(events: settings)) == .none)
+            var settings = CountdownTitleSettings()
+            settings.set(allDay.title, isTarget: isTarget)
+            #expect(CountdownMark(allDay, policy: CountdownTargetPolicy(titles: settings)) == .none)
         }
     }
 
@@ -44,18 +44,18 @@ import Testing
 
     @Test func 既定と同じ値を選び直した予定には記号を付けない() throws {
         let timed = try event(titled: "デザインレビュー")
-        var settings = CountdownTargetSettings()
-        settings.set(timed.id, isTarget: true)
-        #expect(CountdownMark(timed, policy: CountdownTargetPolicy(events: settings)) == .none)
+        var settings = CountdownTitleSettings()
+        settings.set(timed.title, isTarget: true)
+        #expect(CountdownMark(timed, policy: CountdownTargetPolicy(titles: settings)) == .none)
         #expect(CountdownMark.none.symbolName == nil)
         #expect(CountdownMark.none.label == nil)
     }
 
     @Test func 辞退した予定にも設定に従って記号を付ける() throws {
         let declined = try event(titled: "辞退した会議")
-        var settings = CountdownTargetSettings()
-        settings.set(declined.id, isTarget: false)
-        #expect(CountdownMark(declined, policy: CountdownTargetPolicy(events: settings)) == .excluded)
+        var settings = CountdownTitleSettings()
+        settings.set(declined.title, isTarget: false)
+        #expect(CountdownMark(declined, policy: CountdownTargetPolicy(titles: settings)) == .excluded)
     }
 
     @Test func カレンダーごと含めないカレンダーの予定には一律に記号を付けない() throws {
@@ -67,12 +67,12 @@ import Testing
         #expect(CountdownMark(allDay, policy: policy) == .none)
     }
 
-    @Test func 含めないカレンダーの予定を予定ごとに含めると含めた記号を付ける() throws {
+    @Test func 含めないカレンダーの予定をタイトルで含めると含めた記号を付ける() throws {
         let timed = try event(titled: "デザインレビュー")
         var policy = CountdownTargetPolicy(calendars: CountdownCalendarSettings(excludedCalendars: [timed.calendarIdentity]))
-        policy.choose(timed.id, isTarget: true)
+        policy.choose(timed, isTarget: true)
         #expect(CountdownMark(timed, policy: policy) == .included)
-        policy.choose(timed.id, isTarget: false)
+        policy.choose(timed, isTarget: false)
         #expect(CountdownMark(timed, policy: policy) == .none)
     }
 
@@ -80,7 +80,7 @@ import Testing
         let timed = try event(titled: "デザインレビュー")
         let other = try event(titled: "夕食")
         var policy = CountdownTargetPolicy(calendars: CountdownCalendarSettings(excludedCalendars: [other.calendarIdentity]))
-        policy.choose(timed.id, isTarget: false)
+        policy.choose(timed, isTarget: false)
         #expect(CountdownMark(timed, policy: policy) == .excluded)
     }
 
@@ -108,6 +108,28 @@ import Testing
         await popover.setIncludedInCountdown(true)
         let restored = try #require(popover.selectedSection.rows.first { $0.title == "デザインレビュー" })
         #expect(restored.countdownMark == CountdownMark.none)
+    }
+
+    @Test func 同じタイトルの予定すべてに記号が付き題が違う予定には付かない() throws {
+        let timed = try event(titled: "デザインレビュー")
+        let sameTitle = CalendarEvent(
+            accountID: timed.accountID, id: try EventID("next-review"), calendarID: try CalendarID("other"), title: timed.title,
+            schedule: timed.schedule
+        )
+        let partial = CalendarEvent(
+            accountID: timed.accountID, id: try EventID("review-prep"), calendarID: timed.calendarID, title: "デザインレビューの準備",
+            schedule: timed.schedule
+        )
+        let trailing = CalendarEvent(
+            accountID: timed.accountID, id: try EventID("review-space"), calendarID: timed.calendarID, title: "デザインレビュー ",
+            schedule: timed.schedule
+        )
+        var policy = CountdownTargetPolicy()
+        policy.choose(timed, isTarget: false)
+        #expect(CountdownMark(timed, policy: policy) == .excluded)
+        #expect(CountdownMark(sameTitle, policy: policy) == .excluded)
+        #expect(CountdownMark(partial, policy: policy) == CountdownMark.none)
+        #expect(CountdownMark(trailing, policy: policy) == CountdownMark.none)
     }
 
     @Test func 月のマス目の読み上げに残り時間の対象を付ける() {

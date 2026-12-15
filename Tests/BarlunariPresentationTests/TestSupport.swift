@@ -63,6 +63,10 @@ actor ScriptedEventRepository: CalendarEventRepository {
         return try await base.events(in: interval, calendars: calendars)
     }
 
+    func events(withIDs ids: Set<CalendarEvent.Identity>) async throws -> [CalendarEvent.Identity: CalendarEvent] {
+        try await base.events(withIDs: ids)
+    }
+
     /// 取得の呼び出しが `count` 回に達するまで待つ。時間でも回数でも打ち切らないので、並列に動くテストの負荷で遅れても先へ進まない。
     func waitForRequests(_ count: Int) async {
         guard requests.count < count else { return }
@@ -129,7 +133,9 @@ struct Harness {
     let dateProvider: MutableDateProvider
     let authorizer: FakeCalendarAccessAuthorizer
     let visibility: InMemoryCalendarVisibilityRepository
-    let countdownSettings: InMemoryCountdownTargetSettingsRepository
+    let countdownSettings: InMemoryCountdownTitleSettingsRepository
+    /// 以前の形式の予定ごとの選択。読み込みのたびに、タイトルごとの選択へ移す。
+    let legacyCountdownChoices: InMemoryLegacyCountdownEventChoicesStore
     let countdownCalendarSettings: InMemoryCountdownCalendarSettingsRepository
     /// ポップオーバーと同じ通知を共有するメニューバーの残り時間。`start()` は呼んでいない。
     let countdown: MenuBarCountdownViewModel
@@ -151,6 +157,7 @@ struct Harness {
         launchAtLoginError: (any Error)? = nil,
         hiddenCalendars: [UserCalendar] = [],
         countdownExcludedCalendars: [UserCalendar] = [],
+        legacyCountdownChoices: LegacyCountdownEventChoices = LegacyCountdownEventChoices(),
         dateProvider: MutableDateProvider = MutableDateProvider(),
         displayMode: CalendarDisplayMode? = nil,
         showDeclinedEvents: Bool? = nil,
@@ -168,7 +175,8 @@ struct Harness {
         var hidden = CalendarVisibility()
         hiddenCalendars.forEach { hidden.hide($0.id) }
         visibility = InMemoryCalendarVisibilityRepository(visibility: hidden)
-        countdownSettings = InMemoryCountdownTargetSettingsRepository()
+        countdownSettings = InMemoryCountdownTitleSettingsRepository()
+        self.legacyCountdownChoices = InMemoryLegacyCountdownEventChoicesStore(choices: legacyCountdownChoices)
         countdownCalendarSettings = InMemoryCountdownCalendarSettingsRepository(
             settings: CountdownCalendarSettings(excludedCalendars: Set(countdownExcludedCalendars.map(\.id)))
         )
@@ -181,6 +189,11 @@ struct Harness {
         self.dateProvider = dateProvider
         let requestAccess = RequestCalendarAccessUseCase(authorizer: authorizer)
         let openSystemSettings = OpenSystemSettingsUseCase(opener: settingsOpener)
+        let migrateEventChoices = MigrateCountdownEventChoicesUseCase(
+            authorizer: authorizer, calendarRepository: calendarRepository, eventRepository: eventRepository,
+            legacyStore: self.legacyCountdownChoices,
+            titleSettingsRepository: countdownSettings, calendarSettingsRepository: countdownCalendarSettings
+        )
 
         popover = CalendarPopoverViewModel(
             loadAgenda: LoadAgendaUseCase(
@@ -206,9 +219,13 @@ struct Harness {
             ),
             setCalendarVisibility: SetCalendarVisibilityUseCase(visibilityRepository: visibility),
             loadCountdownPolicy: LoadCountdownTargetPolicyUseCase(
-                settingsRepository: countdownSettings, calendarSettingsRepository: countdownCalendarSettings
+                titleSettingsRepository: countdownSettings,
+                calendarSettingsRepository: countdownCalendarSettings,
+                migrateEventChoices: migrateEventChoices
             ),
-            setCountdownTarget: SetCountdownTargetUseCase(repository: countdownSettings),
+            setCountdownTarget: SetCountdownTargetUseCase(
+                repository: countdownSettings, calendarSettingsRepository: countdownCalendarSettings
+            ),
             workspaceNotificationCenter: workspaceNotificationCenter,
             notificationCenter: notificationCenter
         )
@@ -218,8 +235,9 @@ struct Harness {
                 calendarRepository: calendarRepository,
                 eventRepository: eventRepository,
                 visibilityRepository: visibility,
-                settingsRepository: countdownSettings,
+                titleSettingsRepository: countdownSettings,
                 calendarSettingsRepository: countdownCalendarSettings,
+                migrateEventChoices: migrateEventChoices,
                 dateProvider: overridingDateProvider
             ),
             dateProvider: overridingDateProvider,
@@ -240,6 +258,10 @@ struct Harness {
             setCalendarVisibility: SetCalendarVisibilityUseCase(visibilityRepository: visibility),
             loadCountdownCalendarSettings: LoadCountdownCalendarSettingsUseCase(repository: countdownCalendarSettings),
             setCountdownCalendarIncluded: SetCountdownCalendarIncludedUseCase(repository: countdownCalendarSettings),
+            loadCountdownTitleSettings: LoadCountdownTitleSettingsUseCase(
+                repository: countdownSettings, migrateEventChoices: migrateEventChoices
+            ),
+            removeCountdownTitleChoice: RemoveCountdownTitleChoiceUseCase(repository: countdownSettings),
             requestCalendarAccess: requestAccess,
             openSystemSettings: openSystemSettings,
             changeNotifier: notifier,

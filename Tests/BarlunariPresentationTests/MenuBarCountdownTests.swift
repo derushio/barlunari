@@ -26,8 +26,13 @@ import Testing
                 calendarRepository: harness.calendarRepository,
                 eventRepository: harness.eventRepository,
                 visibilityRepository: harness.visibility,
-                settingsRepository: harness.countdownSettings,
+                titleSettingsRepository: harness.countdownSettings,
                 calendarSettingsRepository: harness.countdownCalendarSettings,
+                migrateEventChoices: MigrateCountdownEventChoicesUseCase(
+                    authorizer: harness.authorizer, calendarRepository: harness.calendarRepository, eventRepository: harness.eventRepository,
+                    legacyStore: harness.legacyCountdownChoices, titleSettingsRepository: harness.countdownSettings,
+                    calendarSettingsRepository: harness.countdownCalendarSettings
+                ),
                 dateProvider: harness.overridingDateProvider
             ),
             dateProvider: harness.overridingDateProvider,
@@ -244,10 +249,20 @@ import Testing
         #expect(countdown.displayText == nil)
     }
 
+    @Test func 以前の形式で外した予定は移行のあとも数えず同じタイトルの予定も数えない() async throws {
+        let review = try #require(SampleData.events.first { $0.title == "デザインレビュー" })
+        let harness = Harness(legacyCountdownChoices: LegacyCountdownEventChoices(choices: [review.id: false]))
+        let countdown = await started(harness)
+        // 現在は 12:00。14:00 のデザインレビューを飛ばして、19:00 の夕食になる。
+        #expect(countdown.displayText == "07:00")
+        #expect(await harness.countdownSettings.load().choices == ["デザインレビュー": false])
+        #expect(await harness.legacyCountdownChoices.load().isEmpty)
+    }
+
     @Test func 終日予定に保存済みの選択があっても残り時間に数えない() async throws {
         let allDay = try #require(SampleData.events.first { $0.title == "引っ越し" })
         let harness = Harness(events: [allDay])
-        try await harness.countdownSettings.update { $0.set(allDay.id, isTarget: true) }
+        try await harness.countdownSettings.update { $0.set(allDay.title, isTarget: true) }
         let countdown = await started(harness)
         #expect(countdown.displayText == nil)
     }

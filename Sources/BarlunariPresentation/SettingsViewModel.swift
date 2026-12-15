@@ -30,8 +30,10 @@ public final class SettingsViewModel {
     public private(set) var accounts: [UserAccount] = []
     public private(set) var calendarsPhase: CalendarsPhase = .idle
     public private(set) var calendarsError: String?
-    /// メニューバーの残り時間に含めないカレンダー。残り時間のタブのチェックボックスの状態になる。予定ごとの選択とは別に持つ。
+    /// メニューバーの残り時間に含めないカレンダー。残り時間のタブのチェックボックスの状態になる。タイトルごとの選択とは別に持つ。
     public private(set) var countdownCalendarSettings = CountdownCalendarSettings()
+    /// 残り時間に含めないタイトル。残り時間のタブの一覧になる。
+    public private(set) var countdownTitleSettings = CountdownTitleSettings()
     /// 残り時間のタブの保存に失敗したときの、利用者に見せる文。
     public private(set) var countdownError: String?
 
@@ -53,6 +55,8 @@ public final class SettingsViewModel {
     private let setCalendarVisibility: SetCalendarVisibilityUseCase
     private let loadCountdownCalendarSettings: LoadCountdownCalendarSettingsUseCase
     private let setCountdownCalendarIncluded: SetCountdownCalendarIncludedUseCase
+    private let loadCountdownTitleSettings: LoadCountdownTitleSettingsUseCase
+    private let removeCountdownTitleChoice: RemoveCountdownTitleChoiceUseCase
     private let requestCalendarAccess: RequestCalendarAccessUseCase
     private let openSystemSettings: OpenSystemSettingsUseCase
     private let changeNotifier: DataChangeNotifier
@@ -68,6 +72,8 @@ public final class SettingsViewModel {
         setCalendarVisibility: SetCalendarVisibilityUseCase,
         loadCountdownCalendarSettings: LoadCountdownCalendarSettingsUseCase,
         setCountdownCalendarIncluded: SetCountdownCalendarIncludedUseCase,
+        loadCountdownTitleSettings: LoadCountdownTitleSettingsUseCase,
+        removeCountdownTitleChoice: RemoveCountdownTitleChoiceUseCase,
         requestCalendarAccess: RequestCalendarAccessUseCase,
         openSystemSettings: OpenSystemSettingsUseCase,
         changeNotifier: DataChangeNotifier,
@@ -83,6 +89,8 @@ public final class SettingsViewModel {
         self.setCalendarVisibility = setCalendarVisibility
         self.loadCountdownCalendarSettings = loadCountdownCalendarSettings
         self.setCountdownCalendarIncluded = setCountdownCalendarIncluded
+        self.loadCountdownTitleSettings = loadCountdownTitleSettings
+        self.removeCountdownTitleChoice = removeCountdownTitleChoice
         self.requestCalendarAccess = requestCalendarAccess
         self.openSystemSettings = openSystemSettings
         self.changeNotifier = changeNotifier
@@ -168,6 +176,7 @@ public final class SettingsViewModel {
         calendarsError = nil
         countdownError = nil
         countdownCalendarSettings = await loadCountdownCalendarSettings.execute()
+        countdownTitleSettings = await loadCountdownTitleSettings.execute()
         // 読み込み済みの一覧は、読み直すあいだも出したままにする。
         if calendarsPhase != .loaded { calendarsPhase = .loading }
         do {
@@ -244,7 +253,7 @@ public final class SettingsViewModel {
 
     /// 画面の反応を速くするため先に表示を変え、失敗したら元に戻す。保存できたら変更を通知し、メニューバーの残り時間とポップオーバーが読み直す。
     ///
-    /// 予定ごとの選択は変えない。非表示のカレンダーも設定を変えられる（表示に戻したときに効く）が、画面では操作できない。
+    /// タイトルごとの選択は変えない。非表示のカレンダーも設定を変えられる（表示に戻したときに効く）が、画面では操作できない。
     public func setIncludedInCountdown(_ calendarID: UserCalendar.Identity, isIncluded: Bool) async {
         let previous = countdownCalendarSettings
         if isIncluded {
@@ -264,6 +273,30 @@ public final class SettingsViewModel {
                 } else {
                     countdownCalendarSettings.exclude(calendarID)
                 }
+            }
+            countdownError = UserFacingMessage.text(for: error)
+        }
+    }
+
+    /// 残り時間に含めないタイトル。`localizedStandardCompare` の昇順。
+    public var excludedCountdownTitles: [String] {
+        countdownTitleSettings.excludedTitles
+    }
+
+    /// 含めないタイトルを、残り時間に含めるように戻す。タイトルの選択を消す。
+    ///
+    /// 先に一覧から消してから保存し、失敗したら元に戻す。保存できたら変更を通知し、メニューバーの残り時間とポップオーバーが読み直す。
+    public func includeCountdownTitle(_ title: String) async {
+        let previous = countdownTitleSettings.choice(for: title)
+        countdownTitleSettings.remove(title)
+        countdownError = nil
+        do {
+            try await removeCountdownTitleChoice.execute(title: title)
+            notifyChange()
+        } catch {
+            // 失敗した操作だけを戻す。待っている間に同じタイトルを別の操作で変えていれば、その変更は残す。
+            if countdownTitleSettings.choice(for: title) == nil, let previous {
+                countdownTitleSettings.set(title, isTarget: previous)
             }
             countdownError = UserFacingMessage.text(for: error)
         }

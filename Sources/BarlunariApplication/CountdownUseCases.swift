@@ -9,8 +9,9 @@ public struct LoadUpcomingEventsUseCase: Sendable {
     private let calendarRepository: any CalendarRepository
     private let eventRepository: any CalendarEventRepository
     private let visibilityRepository: any CalendarVisibilityRepository
-    private let settingsRepository: any CountdownTargetSettingsRepository
+    private let titleSettingsRepository: any CountdownTitleSettingsRepository
     private let calendarSettingsRepository: any CountdownCalendarSettingsRepository
+    private let migrateEventChoices: MigrateCountdownEventChoicesUseCase
     private let dateProvider: any DateProvider
     private let agendaBuilder: AgendaBuilder
 
@@ -19,8 +20,9 @@ public struct LoadUpcomingEventsUseCase: Sendable {
         calendarRepository: any CalendarRepository,
         eventRepository: any CalendarEventRepository,
         visibilityRepository: any CalendarVisibilityRepository,
-        settingsRepository: any CountdownTargetSettingsRepository,
+        titleSettingsRepository: any CountdownTitleSettingsRepository,
         calendarSettingsRepository: any CountdownCalendarSettingsRepository,
+        migrateEventChoices: MigrateCountdownEventChoicesUseCase,
         dateProvider: any DateProvider,
         agendaBuilder: AgendaBuilder = AgendaBuilder()
     ) {
@@ -28,8 +30,9 @@ public struct LoadUpcomingEventsUseCase: Sendable {
         self.calendarRepository = calendarRepository
         self.eventRepository = eventRepository
         self.visibilityRepository = visibilityRepository
-        self.settingsRepository = settingsRepository
+        self.titleSettingsRepository = titleSettingsRepository
         self.calendarSettingsRepository = calendarSettingsRepository
+        self.migrateEventChoices = migrateEventChoices
         self.dateProvider = dateProvider
         self.agendaBuilder = agendaBuilder
     }
@@ -52,6 +55,7 @@ public struct LoadUpcomingEventsUseCase: Sendable {
             ? []
             : try await eventRepository.events(in: interval, calendars: visibleIdentities)
 
+        await migrateEventChoices.execute()
         return UpcomingEvents(
             events: agendaBuilder.candidateEvents(
                 from: events,
@@ -60,7 +64,7 @@ public struct LoadUpcomingEventsUseCase: Sendable {
                 includesDeclined: true
             ),
             policy: CountdownTargetPolicy(
-                events: await settingsRepository.load(),
+                titles: await titleSettingsRepository.load(),
                 calendars: await calendarSettingsRepository.load()
             ),
             rangeEnd: interval.end,
@@ -69,22 +73,26 @@ public struct LoadUpcomingEventsUseCase: Sendable {
     }
 }
 
-/// 予定ごとの選択とカレンダーごとの設定を読み、残り時間の対象の判定にして返す。
+/// タイトルごとの選択とカレンダーごとの設定を読み、残り時間の対象の判定にして返す。判定を作る前に、予定ごとの選択の移行を実行する。
 public struct LoadCountdownTargetPolicyUseCase: Sendable {
-    private let settingsRepository: any CountdownTargetSettingsRepository
+    private let titleSettingsRepository: any CountdownTitleSettingsRepository
     private let calendarSettingsRepository: any CountdownCalendarSettingsRepository
+    private let migrateEventChoices: MigrateCountdownEventChoicesUseCase
 
     public init(
-        settingsRepository: any CountdownTargetSettingsRepository,
-        calendarSettingsRepository: any CountdownCalendarSettingsRepository
+        titleSettingsRepository: any CountdownTitleSettingsRepository,
+        calendarSettingsRepository: any CountdownCalendarSettingsRepository,
+        migrateEventChoices: MigrateCountdownEventChoicesUseCase
     ) {
-        self.settingsRepository = settingsRepository
+        self.titleSettingsRepository = titleSettingsRepository
         self.calendarSettingsRepository = calendarSettingsRepository
+        self.migrateEventChoices = migrateEventChoices
     }
 
     public func execute() async -> CountdownTargetPolicy {
-        CountdownTargetPolicy(
-            events: await settingsRepository.load(),
+        await migrateEventChoices.execute()
+        return CountdownTargetPolicy(
+            titles: await titleSettingsRepository.load(),
             calendars: await calendarSettingsRepository.load()
         )
     }
@@ -109,7 +117,7 @@ public struct SetCountdownCalendarIncludedUseCase: Sendable {
         self.repository = repository
     }
 
-    /// カレンダーを残り時間に含めるか、含めないかを保存する。予定ごとの選択は変えない。
+    /// カレンダーを残り時間に含めるか、含めないかを保存する。タイトルごとの選択は変えない。
     ///
     /// - Throws: 保存に失敗したとき。
     public func execute(calendar: UserCalendar.Identity, isIncluded: Bool) async throws {
@@ -123,21 +131,147 @@ public struct SetCountdownCalendarIncludedUseCase: Sendable {
     }
 }
 
-public struct SetCountdownTargetUseCase: Sendable {
-    private let repository: any CountdownTargetSettingsRepository
+/// タイトルごとの選択を読む。読む前に、予定ごとの選択の移行を実行する。
+public struct LoadCountdownTitleSettingsUseCase: Sendable {
+    private let repository: any CountdownTitleSettingsRepository
+    private let migrateEventChoices: MigrateCountdownEventChoicesUseCase
 
-    public init(repository: any CountdownTargetSettingsRepository) {
+    public init(repository: any CountdownTitleSettingsRepository, migrateEventChoices: MigrateCountdownEventChoicesUseCase) {
+        self.repository = repository
+        self.migrateEventChoices = migrateEventChoices
+    }
+
+    public func execute() async -> CountdownTitleSettings {
+        await migrateEventChoices.execute()
+        return await repository.load()
+    }
+}
+
+public struct SetCountdownTargetUseCase: Sendable {
+    private let repository: any CountdownTitleSettingsRepository
+    private let calendarSettingsRepository: any CountdownCalendarSettingsRepository
+
+    public init(
+        repository: any CountdownTitleSettingsRepository,
+        calendarSettingsRepository: any CountdownCalendarSettingsRepository
+    ) {
+        self.repository = repository
+        self.calendarSettingsRepository = calendarSettingsRepository
+    }
+
+    /// 予定のタイトルを残り時間の対象にするか、対象外にするかを保存する。同じタイトルの予定すべてに効く。
+    ///
+    /// 選ぶ値が予定の既定の値（カレンダーの設定を含む）と同じなら、タイトルの選択を消す（`CountdownTargetPolicy.choose(_:isTarget:)`）。
+    ///
+    /// - Throws: 保存に失敗したとき。
+    public func execute(event: CalendarEvent, isTarget: Bool) async throws {
+        let calendars = await calendarSettingsRepository.load()
+        try await repository.update { settings in
+            var policy = CountdownTargetPolicy(titles: settings, calendars: calendars)
+            policy.choose(event, isTarget: isTarget)
+            settings = policy.titles
+        }
+    }
+}
+
+/// 設定の一覧から、対象外にしたタイトルを戻す。
+public struct RemoveCountdownTitleChoiceUseCase: Sendable {
+    private let repository: any CountdownTitleSettingsRepository
+
+    public init(repository: any CountdownTitleSettingsRepository) {
         self.repository = repository
     }
 
-    /// 予定を残り時間の対象にするか、対象外にするかを保存する。
-    ///
-    /// 設定は回ごとの予定の ID に結び付けて持ち、時間が経っても消さない。
+    /// タイトルの選択を消し、そのタイトルの予定を既定の値に戻す。
     ///
     /// - Throws: 保存に失敗したとき。
-    public func execute(event: CalendarEvent.Identity, isTarget: Bool) async throws {
+    public func execute(title: String) async throws {
         try await repository.update { settings in
-            settings.set(event, isTarget: isTarget)
+            settings.remove(title)
         }
+    }
+}
+
+/// 予定ごとの選択（以前の形式）を、タイトルごとの選択へ移す。
+///
+/// - 以前の形式が空なら、何もしない。
+/// - 完全アクセスでなければ、予定のタイトルを引けないので何もしない。以前の形式を残し、次の読み込みで再試行する。
+/// - タイトルを引く処理や保存が投げたときも、以前の形式を残して何もしない。
+/// - 予定が見つからず、予定のカレンダーが今あるカレンダーの一覧にあるときは、削除された予定なので選択を捨てる。
+/// - 予定が見つからず、予定のカレンダーが一覧にないときは、選択を以前の形式に残す。許可の直後や同期が外れている間は、
+///   カレンダーも予定も返らないことがあり、削除と見分けられないためである。次の読み込みで再試行する。
+/// - カレンダーの一覧を取得できなかったときは、以前の形式を残して何もしない。
+/// - 終日の予定の選択は、終日の予定が対象にならないので移さず、捨てる。同じタイトルの時刻付きの予定を外さないためである。
+/// - 時刻付きの予定の対象外は、カレンダーの設定にかかわらず移す。
+/// - 時刻付きの予定の対象は、その予定が既定で対象外（含めないカレンダーの予定）のときだけ移す。既定で対象の予定の対象は効果がないので移さず、捨てる。
+///   移すと、含めないカレンダーの同じタイトルの予定が対象に戻るためである。
+/// - 同じタイトルに対象外と対象の両方があれば、対象外を採る。外した予定が対象に戻らないためである。
+/// - タイトルの選択がすでにあるタイトルは、上書きしない。
+/// - タイトルの選択を保存してから、移したものと捨てたものを以前の形式から消す。
+public struct MigrateCountdownEventChoicesUseCase: Sendable {
+    private let authorizer: any CalendarAccessAuthorizer
+    private let calendarRepository: any CalendarRepository
+    private let eventRepository: any CalendarEventRepository
+    private let legacyStore: any LegacyCountdownEventChoicesStore
+    private let titleSettingsRepository: any CountdownTitleSettingsRepository
+    private let calendarSettingsRepository: any CountdownCalendarSettingsRepository
+
+    public init(
+        authorizer: any CalendarAccessAuthorizer,
+        calendarRepository: any CalendarRepository,
+        eventRepository: any CalendarEventRepository,
+        legacyStore: any LegacyCountdownEventChoicesStore,
+        titleSettingsRepository: any CountdownTitleSettingsRepository,
+        calendarSettingsRepository: any CountdownCalendarSettingsRepository
+    ) {
+        self.authorizer = authorizer
+        self.calendarRepository = calendarRepository
+        self.eventRepository = eventRepository
+        self.legacyStore = legacyStore
+        self.titleSettingsRepository = titleSettingsRepository
+        self.calendarSettingsRepository = calendarSettingsRepository
+    }
+
+    public func execute() async {
+        let legacy = await legacyStore.load()
+        guard !legacy.isEmpty else { return }
+        let ids = Set(legacy.choices.keys)
+        let events: [CalendarEvent.Identity: CalendarEvent]
+        let existingCalendars: Set<UserCalendar.Identity>
+        do {
+            try await authorizer.status().requireFullAccess()
+            existingCalendars = Set(try await calendarRepository.calendars().map(\.id))
+            events = try await eventRepository.events(withIDs: ids)
+        } catch {
+            return
+        }
+
+        let policy = CountdownTargetPolicy(calendars: await calendarSettingsRepository.load())
+        var migrated: [String: Bool] = [:]
+        // 以前の形式から消す ID。見つかった予定と、カレンダーがあるのに見つからない（削除された）予定である。
+        var settled: Set<CalendarEvent.Identity> = []
+        for (id, isTarget) in legacy.choices {
+            guard let event = events[id] else {
+                if existingCalendars.contains(UserCalendar.Identity(accountID: id.accountID, calendarID: id.calendarID)) {
+                    settled.insert(id)
+                }
+                continue
+            }
+            settled.insert(id)
+            guard policy.canBeTarget(event) else { continue }
+            if isTarget && policy.isTargetByDefault(event) { continue }
+            migrated[event.title] = (migrated[event.title] ?? true) && isTarget
+        }
+        guard !settled.isEmpty else { return }
+        do {
+            try await titleSettingsRepository.update { [migrated] settings in
+                for (title, isTarget) in migrated where settings.choice(for: title) == nil {
+                    settings.set(title, isTarget: isTarget)
+                }
+            }
+        } catch {
+            return
+        }
+        await legacyStore.remove(settled)
     }
 }
