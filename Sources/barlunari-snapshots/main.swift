@@ -79,7 +79,7 @@ struct Fixture {
             settings: CountdownCalendarSettings(excludedCalendars: Set(countdownExcludedCalendars.map(\.id)))
         )
         let migrateEventChoices = MigrateCountdownEventChoicesUseCase(
-            authorizer: authorizer, eventRepository: eventRepository,
+            authorizer: authorizer, calendarRepository: calendarRepository, eventRepository: eventRepository,
             legacyStore: InMemoryLegacyCountdownEventChoicesStore(), titleSettingsRepository: countdownSettings,
             calendarSettingsRepository: countdownCalendarSettings
         )

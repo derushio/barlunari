@@ -103,7 +103,7 @@ struct LaunchFailure: Error {}
             loadCountdownTitleSettings: LoadCountdownTitleSettingsUseCase(
                 repository: harness.countdownSettings,
                 migrateEventChoices: MigrateCountdownEventChoicesUseCase(
-                    authorizer: harness.authorizer, eventRepository: harness.eventRepository,
+                    authorizer: harness.authorizer, calendarRepository: harness.calendarRepository, eventRepository: harness.eventRepository,
                     legacyStore: harness.legacyCountdownChoices, titleSettingsRepository: harness.countdownSettings,
                     calendarSettingsRepository: harness.countdownCalendarSettings
                 )

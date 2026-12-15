@@ -197,7 +197,10 @@ public struct RemoveCountdownTitleChoiceUseCase: Sendable {
 /// - 以前の形式が空なら、何もしない。
 /// - 完全アクセスでなければ、予定のタイトルを引けないので何もしない。以前の形式を残し、次の読み込みで再試行する。
 /// - タイトルを引く処理や保存が投げたときも、以前の形式を残して何もしない。
-/// - 見つからない予定の選択は、削除された予定なので捨てる。
+/// - 予定が見つからず、予定のカレンダーが今あるカレンダーの一覧にあるときは、削除された予定なので選択を捨てる。
+/// - 予定が見つからず、予定のカレンダーが一覧にないときは、選択を以前の形式に残す。許可の直後や同期が外れている間は、
+///   カレンダーも予定も返らないことがあり、削除と見分けられないためである。次の読み込みで再試行する。
+/// - カレンダーの一覧を取得できなかったときは、以前の形式を残して何もしない。
 /// - 終日の予定の選択は、終日の予定が対象にならないので移さず、捨てる。同じタイトルの時刻付きの予定を外さないためである。
 /// - 時刻付きの予定の対象外は、カレンダーの設定にかかわらず移す。
 /// - 時刻付きの予定の対象は、その予定が既定で対象外（含めないカレンダーの予定）のときだけ移す。既定で対象の予定の対象は効果がないので移さず、捨てる。
@@ -207,6 +210,7 @@ public struct RemoveCountdownTitleChoiceUseCase: Sendable {
 /// - タイトルの選択を保存してから、移したものと捨てたものを以前の形式から消す。
 public struct MigrateCountdownEventChoicesUseCase: Sendable {
     private let authorizer: any CalendarAccessAuthorizer
+    private let calendarRepository: any CalendarRepository
     private let eventRepository: any CalendarEventRepository
     private let legacyStore: any LegacyCountdownEventChoicesStore
     private let titleSettingsRepository: any CountdownTitleSettingsRepository
@@ -214,12 +218,14 @@ public struct MigrateCountdownEventChoicesUseCase: Sendable {
 
     public init(
         authorizer: any CalendarAccessAuthorizer,
+        calendarRepository: any CalendarRepository,
         eventRepository: any CalendarEventRepository,
         legacyStore: any LegacyCountdownEventChoicesStore,
         titleSettingsRepository: any CountdownTitleSettingsRepository,
         calendarSettingsRepository: any CountdownCalendarSettingsRepository
     ) {
         self.authorizer = authorizer
+        self.calendarRepository = calendarRepository
         self.eventRepository = eventRepository
         self.legacyStore = legacyStore
         self.titleSettingsRepository = titleSettingsRepository
@@ -231,8 +237,10 @@ public struct MigrateCountdownEventChoicesUseCase: Sendable {
         guard !legacy.isEmpty else { return }
         let ids = Set(legacy.choices.keys)
         let events: [CalendarEvent.Identity: CalendarEvent]
+        let existingCalendars: Set<UserCalendar.Identity>
         do {
             try await authorizer.status().requireFullAccess()
+            existingCalendars = Set(try await calendarRepository.calendars().map(\.id))
             events = try await eventRepository.events(withIDs: ids)
         } catch {
             return
@@ -240,11 +248,21 @@ public struct MigrateCountdownEventChoicesUseCase: Sendable {
 
         let policy = CountdownTargetPolicy(calendars: await calendarSettingsRepository.load())
         var migrated: [String: Bool] = [:]
+        // 以前の形式から消す ID。見つかった予定と、カレンダーがあるのに見つからない（削除された）予定である。
+        var settled: Set<CalendarEvent.Identity> = []
         for (id, isTarget) in legacy.choices {
-            guard let event = events[id], policy.canBeTarget(event) else { continue }
+            guard let event = events[id] else {
+                if existingCalendars.contains(UserCalendar.Identity(accountID: id.accountID, calendarID: id.calendarID)) {
+                    settled.insert(id)
+                }
+                continue
+            }
+            settled.insert(id)
+            guard policy.canBeTarget(event) else { continue }
             if isTarget && policy.isTargetByDefault(event) { continue }
             migrated[event.title] = (migrated[event.title] ?? true) && isTarget
         }
+        guard !settled.isEmpty else { return }
         do {
             try await titleSettingsRepository.update { [migrated] settings in
                 for (title, isTarget) in migrated where settings.choice(for: title) == nil {
@@ -254,6 +272,6 @@ public struct MigrateCountdownEventChoicesUseCase: Sendable {
         } catch {
             return
         }
-        await legacyStore.remove(ids)
+        await legacyStore.remove(settled)
     }
 }

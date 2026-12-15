@@ -30,6 +30,7 @@ final class AppContainer {
         // 予定ごとに選んだ以前の形式の値。読み込みのたびに、タイトルごとの設定へ移す。
         let migrateCountdownEventChoices = MigrateCountdownEventChoicesUseCase(
             authorizer: calendarStore,
+            calendarRepository: calendarStore,
             eventRepository: calendarStore,
             legacyStore: UserDefaultsLegacyCountdownEventChoicesStore(),
             titleSettingsRepository: countdownTitleSettingsRepository,

@@ -24,17 +24,18 @@ import Testing
         let authorizer = FakeCalendarAccessAuthorizer(status: status)
         let titleRepository = InMemoryCountdownTitleSettingsRepository(settings: settings)
         let calendarSettingsRepository = InMemoryCountdownCalendarSettingsRepository(settings: calendarSettings)
+        let calendarRepository = InMemoryCalendarRepository(
+            accounts: accounts ?? [accountA], calendars: calendars ?? [work, personal]
+        )
         return LoadUpcomingEventsUseCase(
             authorizer: authorizer,
-            calendarRepository: InMemoryCalendarRepository(
-                accounts: accounts ?? [accountA], calendars: calendars ?? [work, personal]
-            ),
+            calendarRepository: calendarRepository,
             eventRepository: events,
             visibilityRepository: InMemoryCalendarVisibilityRepository(visibility: visibility),
             titleSettingsRepository: titleRepository,
             calendarSettingsRepository: calendarSettingsRepository,
             migrateEventChoices: MigrateCountdownEventChoicesUseCase(
-                authorizer: authorizer, eventRepository: events,
+                authorizer: authorizer, calendarRepository: calendarRepository, eventRepository: events,
                 legacyStore: InMemoryLegacyCountdownEventChoicesStore(choices: legacy),
                 titleSettingsRepository: titleRepository, calendarSettingsRepository: calendarSettingsRepository
             ),
@@ -244,7 +245,8 @@ import Testing
             titleSettingsRepository: titles,
             calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository(settings: excluded),
             migrateEventChoices: MigrateCountdownEventChoicesUseCase(
-                authorizer: authorizer, eventRepository: InMemoryCalendarEventRepository(events: []),
+                authorizer: authorizer, calendarRepository: InMemoryCalendarRepository(),
+                eventRepository: InMemoryCalendarEventRepository(events: []),
                 legacyStore: InMemoryLegacyCountdownEventChoicesStore(), titleSettingsRepository: titles,
                 calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository(settings: excluded)
             )
@@ -260,6 +262,10 @@ import Testing
             calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository(),
             migrateEventChoices: MigrateCountdownEventChoicesUseCase(
                 authorizer: FakeCalendarAccessAuthorizer(status: .fullAccess),
+                calendarRepository: InMemoryCalendarRepository(
+                    accounts: [SampleData.googleAccount],
+                    calendars: [Fixtures.userCalendar("work", account: SampleData.googleAccount)]
+                ),
                 eventRepository: InMemoryCalendarEventRepository(events: [old]),
                 legacyStore: InMemoryLegacyCountdownEventChoicesStore(choices: LegacyCountdownEventChoices(choices: [old.id: false])),
                 titleSettingsRepository: titles,
@@ -313,7 +319,8 @@ import Testing
         legacy: [(CalendarEvent, Bool)],
         titles: CountdownTitleSettings = CountdownTitleSettings(),
         calendarSettings: CountdownCalendarSettings = CountdownCalendarSettings(),
-        titleError: (any Error)? = nil,
+        calendars: [UserCalendar]? = nil,
+        calendarError: (any Error)? = nil,
         lookupError: (any Error)? = nil
     ) -> (
         useCase: MigrateCountdownEventChoicesUseCase,
@@ -326,6 +333,9 @@ import Testing
         )
         let useCase = MigrateCountdownEventChoicesUseCase(
             authorizer: FakeCalendarAccessAuthorizer(status: status),
+            calendarRepository: InMemoryCalendarRepository(
+                accounts: [account], calendars: calendars ?? [work, personal], error: calendarError
+            ),
             eventRepository: InMemoryCalendarEventRepository(events: events, error: lookupError),
             legacyStore: legacyStore,
             titleSettingsRepository: titleRepository,
@@ -449,6 +459,48 @@ import Testing
         #expect(await m.legacy.removedIDs == [[found.id, missing.id]])
     }
 
+    @Test func カレンダーが1つも返らないときは以前の形式をすべて残しタイトルの選択も作らない() async {
+        let a = event("a", title: "朝会")
+        let b = event("b", title: "定例", calendar: "personal")
+        let m = make(events: [], legacy: [(a, false), (b, false)], calendars: [])
+        await m.useCase.execute()
+        #expect(await m.titles.load() == CountdownTitleSettings())
+        #expect(await m.legacy.load().choices == [a.id: false, b.id: false])
+        #expect(await m.legacy.removedIDs.isEmpty)
+    }
+
+    @Test func 予定のカレンダーが一覧にないときはその予定の選択だけ残しほかの予定は移す() async {
+        let found = event("found", title: "朝会")
+        let inList = event("in-list-missing", title: "消えた予定")
+        let notInList = event("not-in-list", title: "別の予定", calendar: "personal")
+        let m = make(
+            events: [found], legacy: [(found, false), (inList, false), (notInList, false)],
+            calendars: [work]
+        )
+        await m.useCase.execute()
+        #expect(await m.titles.load().choices == ["朝会": false])
+        #expect(await m.legacy.load().choices == [notInList.id: false])
+        #expect(await m.legacy.removedIDs == [[found.id, inList.id]])
+    }
+
+    @Test func 予定のカレンダーが一覧にあって予定がなければ捨てる() async {
+        let missing = event("missing", title: "消えた予定")
+        let m = make(events: [], legacy: [(missing, false)], calendars: [work])
+        await m.useCase.execute()
+        #expect(await m.titles.load() == CountdownTitleSettings())
+        #expect(await m.legacy.load().isEmpty)
+    }
+
+    @Test func カレンダーの一覧を取得できなければ以前の形式を残して何もしない() async {
+        struct CalendarFailure: Error {}
+        let a = event("a", title: "朝会")
+        let m = make(events: [a], legacy: [(a, false)], calendarError: CalendarFailure())
+        await m.useCase.execute()
+        #expect(await m.titles.load() == CountdownTitleSettings())
+        #expect(await m.legacy.load().choices == [a.id: false])
+        #expect(await m.legacy.removedIDs.isEmpty)
+    }
+
     @Test func 以前の形式が空なら何もしない() async {
         let m = make(events: [event("a", title: "朝会")], legacy: [])
         await m.useCase.execute()
@@ -484,6 +536,7 @@ import Testing
         )
         let useCase = MigrateCountdownEventChoicesUseCase(
             authorizer: FakeCalendarAccessAuthorizer(status: .fullAccess),
+            calendarRepository: InMemoryCalendarRepository(accounts: [account], calendars: [work, personal]),
             eventRepository: InMemoryCalendarEventRepository(events: [a]),
             legacyStore: legacyStore, titleSettingsRepository: titleRepository,
             calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository()
@@ -500,6 +553,7 @@ import Testing
         )
         let migrate = MigrateCountdownEventChoicesUseCase(
             authorizer: FakeCalendarAccessAuthorizer(status: .fullAccess),
+            calendarRepository: InMemoryCalendarRepository(accounts: [account], calendars: [work, personal]),
             eventRepository: InMemoryCalendarEventRepository(events: [off]),
             legacyStore: legacyStore, titleSettingsRepository: titles,
             calendarSettingsRepository: InMemoryCountdownCalendarSettingsRepository()

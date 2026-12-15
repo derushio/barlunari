@@ -143,7 +143,8 @@ final class Harness {
         let countdownCalendarSettings = InMemoryCountdownCalendarSettingsRepository()
         // アプリの AppContainer と同じ組み立て。読み込みのたびに、以前の形式の選択をタイトルの選択へ移す。
         let migrateEventChoices = MigrateCountdownEventChoicesUseCase(
-            authorizer: authorizer, eventRepository: eventRepository, legacyStore: legacyStore,
+            authorizer: authorizer, calendarRepository: calendarRepository, eventRepository: eventRepository,
+            legacyStore: legacyStore,
             titleSettingsRepository: countdownTitleSettings, calendarSettingsRepository: countdownCalendarSettings
         )
         let displayModeStore = InMemoryDisplayModeStore()

@@ -190,7 +190,8 @@ struct Harness {
         let requestAccess = RequestCalendarAccessUseCase(authorizer: authorizer)
         let openSystemSettings = OpenSystemSettingsUseCase(opener: settingsOpener)
         let migrateEventChoices = MigrateCountdownEventChoicesUseCase(
-            authorizer: authorizer, eventRepository: eventRepository, legacyStore: self.legacyCountdownChoices,
+            authorizer: authorizer, calendarRepository: calendarRepository, eventRepository: eventRepository,
+            legacyStore: self.legacyCountdownChoices,
             titleSettingsRepository: countdownSettings, calendarSettingsRepository: countdownCalendarSettings
         )
 
