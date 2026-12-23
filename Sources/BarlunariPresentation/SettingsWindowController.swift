@@ -7,7 +7,6 @@ public final class SettingsTabViewController: NSTabViewController {
     public init(viewModel: SettingsViewModel) {
         super.init(nibName: nil, bundle: nil)
         tabStyle = .toolbar
-        transitionOptions = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? [] : [.crossfade, .allowUserInteraction]
         for tab in SettingsTab.allCases {
             let controller = NSHostingController(rootView: SettingsView(viewModel: viewModel, tab: tab))
             controller.sizingOptions = .preferredContentSize
@@ -22,6 +21,11 @@ public final class SettingsTabViewController: NSTabViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) は使わない")
+    }
+
+    override public func tabView(_ tabView: NSTabView, willSelect tabViewItem: NSTabViewItem?) {
+        transitionOptions = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? [] : [.crossfade, .allowUserInteraction]
+        super.tabView(tabView, willSelect: tabViewItem)
     }
 
     override public func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
