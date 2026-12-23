@@ -12,6 +12,11 @@ public struct EventDetailState: Equatable, Sendable {
     public let accountName: String?
     public let location: String?
     public let meetingURL: URL?
+    /// 次の予定か、進行中か。一覧の行と同じ判定である。
+    public let emphasis: EventEmphasis
+    /// 「参加」を出欠より先に出すか。詳細を開いた時点で次の予定か進行中だった予定で `true` になり、開いている間は変わらない。
+    /// 回答や残り時間のチェックで `emphasis` が変わっても、押したボタンの位置に別のボタンが来ないようにする。
+    public let joinComesFirst: Bool
     public let detailURL: URL?
     /// 自分の出欠。出欠の概念がない予定では `nil`。
     public let attendanceText: String?
@@ -28,6 +33,12 @@ public struct EventDetailState: Equatable, Sendable {
     public let participants: [ParticipantRowState]
     /// http と https の URL をリンクにしたメモ。
     public let notes: AttributedString?
+
+    /// 「参加」をアクセント色で塗るか。次の予定と進行中の予定だけを塗り、未回答の予定では出欠のボタンを先に目に入れるので塗らない。
+    public var isJoinProminent: Bool { emphasis != .none && !awaitsResponse }
+
+    /// 回答できる予定で、まだ回答していないか。`true` なら出欠のボタンの文字を強くする。
+    public var awaitsResponse: Bool { rsvp?.current == .needsAction }
 
     /// カレンダー名とアカウント名を 1 行にした文。同じ名前なら 1 つだけ出す。
     public var calendarText: String? {

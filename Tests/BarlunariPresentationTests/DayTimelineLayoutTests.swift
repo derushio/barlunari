@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 
 @testable import BarlunariPresentation
@@ -95,8 +96,8 @@ import Testing
     }
 
     @Test func 末尾で止まる位置なら届く一番遅い30分ごとの位置() {
-        // 内容 1168pt、枠 1000pt なら、届くのは 168pt まで。30 分 24pt なので 7 番目の 3:30。
-        #expect(DayTimelineMetrics.contentHeight == 1168)
+        // 内容 1176pt、枠 1000pt なら、届くのは 176pt まで。30 分 24pt なので 7 番目の 3:30。
+        #expect(DayTimelineMetrics.contentHeight == 1176)
         #expect(DayTimelineMetrics.reachableSlot(for: 8 * 60, viewportHeight: 1000) == 7)
     }
 

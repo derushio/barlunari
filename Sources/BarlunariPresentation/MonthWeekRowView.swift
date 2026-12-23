@@ -216,12 +216,16 @@ enum MonthWeekShade {
         }
     }
 
-    /// 表示月の外のマスを、ポップオーバーの背景色の半透明の塗りで薄めて薄い灰色にする。
-    static var outOfMonthFill: some View {
-        Color(nsColor: .windowBackgroundColor).opacity(0.65).overlay(Color.primary.opacity(0.05))
+    /// 表示月の外のマスを、面より暗い半透明の塗りで薄める。
+    static var outOfMonthFill: some View { Rectangle().fill(Theme.Fill.veil) }
+
+    /// 選択日の角丸の面。枠は `MonthWeekPainter.drawSelectionFrame` が同じ形で重ねる。
+    static var selectedFill: some View {
+        RoundedRectangle(cornerRadius: selectionRadius, style: .continuous).fill(Theme.Fill.selection).padding(selectionInset)
     }
 
-    static var selectedFill: some View { Color.accentColor.opacity(0.12) }
+    static let selectionInset: CGFloat = 1.5
+    static let selectionRadius: CGFloat = Theme.Radius.control
 }
 
 /// 覆いを置く。子は 5 つで、順に、表示月の前のまるごと外の週、最初の日の週の前の列、次の月の最初の日の週の以降の列、後のまるごと外の週、選択日。
@@ -344,23 +348,25 @@ private struct MonthWeekSelectionFrameLayer: View {
 ///
 /// 文字は `Text(verbatim:)` で作り、ローカライズの辞書を引かない。マスの幅に収まらない文字は、末尾を「…」で省略する。
 enum MonthWeekPainter {
-    fileprivate static let numberFont = Font.system(size: 12)
-    fileprivate static let titleFont = Font.system(size: 11)
-    fileprivate static let timeFont = Font.system(size: 10).monospacedDigit()
-    fileprivate static let moreFont = Font.system(size: 10)
+    fileprivate static let numberFont = Theme.Text.dayNumber
+    fileprivate static let titleFont = Theme.Text.meta
+    fileprivate static let timeFont = Theme.Text.micro.monospacedDigit()
+    fileprivate static let moreFont = Theme.Text.micro
     private static let barHeight = MonthRowGeometry.laneHeight - 2
-    private static let barRadius: CGFloat = 4
+    private static let barRadius: CGFloat = Theme.Radius.chip
     private static let dotSize: CGFloat = 6
-    /// 過去の帯の左端の線の幅と、過去の点の輪の線の幅。
-    private static let pastBarEdgeWidth: CGFloat = 3
+    /// 過去の点の輪の線の幅。
     private static let pastDotLineWidth: CGFloat = 1.5
-    private static let numberBadgeHeight: CGFloat = 20
-    private static let gridLine = Color.primary.opacity(0.12)
+    private static let numberBadgeHeight: CGFloat = 18
 
     /// 選択日の枠。線と予定の上に重ねる。
     static func drawSelectionFrame(column: Int, in context: inout GraphicsContext, geometry: MonthRowGeometry) {
-        let frame = geometry.cellRect(column: column).insetBy(dx: 0.75, dy: 0.75)
-        context.stroke(Path(frame), with: .color(.accentColor), lineWidth: 1.5)
+        let inset = MonthWeekShade.selectionInset + 0.5
+        let frame = geometry.cellRect(column: column).insetBy(dx: inset, dy: inset)
+        context.stroke(
+            Path(roundedRect: frame, cornerRadius: MonthWeekShade.selectionRadius, style: .continuous), with: .style(Theme.Fill.accent),
+            lineWidth: Theme.Line.hairline
+        )
     }
 
     /// 日の数字と今日。画像があれば貼り、なければ描く。
@@ -382,7 +388,10 @@ enum MonthWeekPainter {
     }
 
     static func imageSpec(in context: GraphicsContext, geometry: MonthRowGeometry) -> MonthWeekImageStore.Spec {
-        MonthWeekImageStore.Spec(size: geometry.size, colorScheme: context.environment.colorScheme, displayScale: context.environment.displayScale)
+        MonthWeekImageStore.Spec(
+            size: geometry.size, colorScheme: context.environment.colorScheme, contrast: context.environment.colorSchemeContrast,
+            displayScale: context.environment.displayScale
+        )
     }
 
     /// 画像の 1 画素が、画面の 1 画素に当たるように貼る。
@@ -415,12 +424,12 @@ enum MonthWeekPainter {
         let resolved = resolvedText(label, style: .number, color: numberColor(cell), in: context)
         let textWidth = numberWidth(label, resolved: resolved)
         let badge = CGRect(
-            x: rect.minX + 4, y: 2,
+            x: rect.minX + Theme.Space.xs, y: Theme.Space.xs,
             width: max(numberBadgeHeight, textWidth + 10), height: numberBadgeHeight
         )
         if cell.isToday {
             // 今日は塗りつぶした形（数字だけなら円、月を付けるときは両端が円の帯）にして、色だけで区別しない。
-            context.fill(Path(roundedRect: badge, cornerRadius: numberBadgeHeight / 2), with: .color(.accentColor))
+            context.fill(Path(roundedRect: badge, cornerRadius: numberBadgeHeight / 2), with: .style(Theme.Fill.accent))
         }
         context.draw(resolved, at: CGPoint(x: badge.midX, y: badge.midY), anchor: .center)
     }
@@ -436,27 +445,25 @@ enum MonthWeekPainter {
     }
 
     private static func numberColor(_ cell: MonthDayState) -> TextColor {
-        if cell.isToday { return .white }
+        if cell.isToday { return .onAccent }
         return switch cell.weekdayKind {
-        case .sunday: .red
-        case .saturday: .blue
+        case .sunday: .sunday
+        case .saturday: .saturday
         case .weekday: .primary
         }
     }
 
     /// 文字の色。解決した文字の記憶のキーにするため、`Color` でなくこの列挙で持つ。
     private enum TextColor: Hashable {
-        case white, ink, primary, pastPrimary, secondary, red, blue
+        case onAccent, primary, secondary, sunday, saturday
 
-        var value: Color {
+        var value: ThemeColor {
             switch self {
-            case .white: Color.white
-            case .ink: Color(hex: 0x141414)
-            case .primary: Color.primary
-            case .pastPrimary: Color.primary.opacity(CalendarPalette.pastTextOpacity)
-            case .secondary: Color.secondary
-            case .red: Color.red
-            case .blue: Color.blue
+            case .onAccent: Theme.Ink.onAccent
+            case .primary: Theme.Ink.primary
+            case .secondary: Theme.Ink.secondary
+            case .sunday: Theme.Ink.sunday
+            case .saturday: Theme.Ink.saturday
             }
         }
     }
@@ -471,22 +478,24 @@ enum MonthWeekPainter {
         let text: String
         let color: TextColor
         let colorScheme: ColorScheme
+        let contrast: ColorSchemeContrast
         let displayScale: Int
     }
 
     /// 解決した文字の記憶。文字の解決は、フォントの検索と字形の準備を含むので重く、同じ日の数字や時刻やタイトルが何度も出る。
-    /// 色は環境（ライトとダーク）で変わるので、`colorScheme` と `displayScale` をキーに含める。
+    /// 色は環境（ライトとダーク、コントラスト）で変わるので、`colorScheme`、`colorSchemeContrast`、`displayScale` をキーに含める。
     private static let resolvedCache = Mutex<[ResolvedKey: ResolvedBox]>([:])
 
     private static func resolvedText(_ text: String, style: TextStyle, color: TextColor, in context: GraphicsContext) -> GraphicsContext.ResolvedText {
         let key = ResolvedKey(
             style: style, text: text, color: color,
-            colorScheme: context.environment.colorScheme, displayScale: Int(context.environment.displayScale * 100)
+            colorScheme: context.environment.colorScheme, contrast: context.environment.colorSchemeContrast,
+            displayScale: Int(context.environment.displayScale * 100)
         )
         if let box = resolvedCache.withLock({ $0[key] }) { return box.value }
         var view = Text(verbatim: text).font(style.font)
         if style == .number { view = view.monospacedDigit() }
-        let resolved = context.resolve(view.foregroundColor(color.value))
+        let resolved = context.resolve(view.foregroundStyle(color.value))
         resolvedCache.withLock { cache in
             if cache.count >= fitCacheLimit { cache.removeAll() }
             cache[key] = ResolvedBox(value: resolved)
@@ -494,20 +503,18 @@ enum MonthWeekPainter {
         return resolved
     }
 
-    /// マスの線。各マスの右辺と下辺、左端の列の左辺に線を引く。隣の行と線が重ならないようにする。
+    /// マスの線。列の間と、各行の下辺に引く。左右の端は、面の縁の線が囲むので引かない。
     /// 表示月の外の薄めの上、予定の下に重ねるので、薄めの影響を受けない。
     static func drawGridLines(in context: inout GraphicsContext, geometry: MonthRowGeometry) {
         var path = Path()
-        for column in 0..<MonthRowGeometry.columnCount {
+        for column in 0..<(MonthRowGeometry.columnCount - 1) {
             let x = geometry.cellRect(column: column).maxX
             path.move(to: CGPoint(x: x - 0.5, y: 0))
             path.addLine(to: CGPoint(x: x - 0.5, y: geometry.size.height))
         }
-        path.move(to: CGPoint(x: 0.5, y: 0))
-        path.addLine(to: CGPoint(x: 0.5, y: geometry.size.height))
         path.move(to: CGPoint(x: 0, y: geometry.size.height - 0.5))
         path.addLine(to: CGPoint(x: geometry.size.width, y: geometry.size.height - 0.5))
-        context.stroke(path, with: .color(gridLine), lineWidth: 1)
+        context.stroke(path, with: .style(Theme.Fill.grid), lineWidth: Theme.Line.hairline)
     }
 
     /// 予定の画像に切り出す範囲（行の座標）。予定のある行の範囲で、幅は行の全体である。描くものがなければ `nil`。
@@ -541,39 +548,32 @@ enum MonthWeekPainter {
                 topTrailingRadius: continuesToNext ? 0 : barRadius
             )
             let barPath = shape.path(in: bar)
-            if item.isPast || item.attendance == .needsResponse {
-                // 過去の帯は塗らず、薄い背景と左端の線にして、標準の文字色で描く。未来の塗りの帯と形で区別する。
-                // 未回答の帯も塗らず、薄い背景を予定の色の点線で囲む。
-                context.fill(barPath, with: .color(roles.tintColor))
-                if item.isPast && !continuesFromPrevious {
-                    let edge = CGRect(x: bar.minX, y: bar.minY, width: pastBarEdgeWidth, height: bar.height)
-                    let edgeShape = UnevenRoundedRectangle(
-                        topLeadingRadius: barRadius, bottomLeadingRadius: barRadius, bottomTrailingRadius: 0, topTrailingRadius: 0
-                    )
-                    context.fill(edgeShape.path(in: edge), with: .color(roles.accentColor.opacity(CalendarPalette.pastOpacity)))
-                }
-                if item.attendance == .needsResponse {
-                    context.stroke(
-                        shape.path(in: bar.insetBy(dx: 0.5, dy: 0.5)), with: .color(roles.accentColor),
-                        style: StrokeStyle(lineWidth: 1, dash: CalendarPalette.statusDash)
-                    )
-                }
-                drawText(
-                    item.title, style: .title, color: .primary, in: &context,
-                    from: bar.minX + 6, to: bar.maxX - 4 - markReserve, midY: bar.midY
-                )
-                drawMark(markSymbol, color: Color.secondary, rightEdge: bar.maxX - 4, midY: bar.midY, in: &context)
-            } else {
-                context.fill(barPath, with: .color(roles.fillColor))
-                drawText(
-                    item.title, style: .title, color: roles.onFill == 0xFFFFFF ? .white : .ink, in: &context,
-                    from: bar.minX + 6, to: bar.maxX - 4 - markReserve, midY: bar.midY
-                )
-                drawMark(
-                    markSymbol, color: (roles.onFill == 0xFFFFFF ? Color.white : Color(hex: 0x141414)).opacity(0.75),
-                    rightEdge: bar.maxX - 4, midY: bar.midY, in: &context
+            let needsResponse = item.attendance == .needsResponse
+            // これからの帯は濃い背景と左端の線、終わった帯は薄い背景だけにして、明るさと形で区別する。
+            // 未回答の帯は薄い背景を予定の色の破線で囲む。
+            let isStrong = !item.isPast && !needsResponse
+            context.fill(
+                barPath,
+                with: .color(isStrong ? roles.selectedTintColor : roles.tintColor.opacity(item.isPast ? CalendarPalette.pastTintOpacity : 1))
+            )
+            if isStrong && !continuesFromPrevious {
+                var edge = context
+                edge.clip(to: barPath)
+                edge.fill(
+                    Path(CGRect(x: bar.minX, y: bar.minY, width: Theme.Line.bar, height: bar.height)), with: .color(roles.accentColor)
                 )
             }
+            if needsResponse {
+                context.stroke(
+                    shape.path(in: bar.insetBy(dx: 0.5, dy: 0.5)), with: .color(roles.accentColor),
+                    style: StrokeStyle(lineWidth: Theme.Line.hairline, dash: Theme.Line.dash)
+                )
+            }
+            drawText(
+                item.title, style: .title, color: item.isPast ? .secondary : .primary, in: &context,
+                from: bar.minX + Theme.Space.m, to: bar.maxX - Theme.Space.xs - markReserve, midY: bar.midY
+            )
+            drawMark(markSymbol, color: Theme.Ink.secondary, rightEdge: bar.maxX - Theme.Space.xs, midY: bar.midY, in: &context)
         case .timed(let timeText):
             let dot = CGRect(x: row.minX + 4, y: row.midY - dotSize / 2, width: dotSize, height: dotSize)
             if item.isPast {
@@ -591,7 +591,7 @@ enum MonthWeekPainter {
             if needsResponse {
                 context.stroke(
                     Path(roundedRect: row.insetBy(dx: 0.5, dy: 0.5), cornerRadius: barRadius), with: .color(roles.accentColor),
-                    style: StrokeStyle(lineWidth: 1, dash: CalendarPalette.statusDash)
+                    style: StrokeStyle(lineWidth: Theme.Line.hairline, dash: Theme.Line.dash)
                 )
             }
             let timeX = dot.maxX + 4
@@ -600,22 +600,22 @@ enum MonthWeekPainter {
                 from: timeX, to: textMaxX, midY: row.midY
             )
             drawText(
-                item.title, style: .title, color: item.isPast ? .pastPrimary : .primary, in: &context,
+                item.title, style: .title, color: item.isPast ? .secondary : .primary, in: &context,
                 from: timeX + timeWidth + 4, to: textMaxX, midY: row.midY
             )
-            drawMark(markSymbol, color: Color.secondary, rightEdge: textMaxX + markReserve, midY: row.midY, in: &context)
+            drawMark(markSymbol, color: Theme.Ink.secondary, rightEdge: textMaxX + markReserve, midY: row.midY, in: &context)
         }
     }
 
     /// 残り時間の記号を、`rightEdge` に右端を合わせて縦中央に描く。`symbol` が `nil` なら何も描かない。
     /// 記号を持つ予定は少ないので、記号の解決は記憶しない。
     private static func drawMark(
-        _ symbol: String?, color: Color, rightEdge: CGFloat, midY: CGFloat, in context: inout GraphicsContext
+        _ symbol: String?, color: ThemeColor, rightEdge: CGFloat, midY: CGFloat, in context: inout GraphicsContext
     ) {
         guard let symbol else { return }
         // 多色で描き、時計は文字の色、右下の印は「外した」を赤、「含めた」を青の塗りにする。形と色の両方で見分けられる。
         var image = context.resolve(Image(systemName: symbol).symbolRenderingMode(.multicolor))
-        image.shading = .color(color)
+        image.shading = .style(color)
         let rect = CGRect(x: rightEdge - markSize, y: midY - markSize / 2, width: markSize, height: markSize)
         context.draw(image, in: rect.fitting(aspectRatio: image.size))
     }

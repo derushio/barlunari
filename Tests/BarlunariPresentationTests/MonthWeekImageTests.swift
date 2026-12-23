@@ -133,7 +133,7 @@ import Testing
         if case .miss = store.cells(week: week + 1, days: days, spec: Self.spec) {} else { Issue.record("別の週で取り出せた") }
     }
 
-    @Test func 外観と倍率と行の大きさが変わると記憶していた画像をすべて捨てる() async {
+    @Test func 外観とコントラストと倍率と行の大きさが変わると記憶していた画像をすべて捨てる() async {
         let viewModel = await Self.denseViewModel()
         let week = viewModel.displayedMonthFirstWeek + 2
         let (days, visible) = Self.inputs(viewModel, week: week)
@@ -149,6 +149,8 @@ import Testing
         #expect(!store.isComplete(week: week, days: days, visible: visible, spec: retina3))
         let narrower = MonthWeekImageStore.Spec(size: CGSize(width: 700, height: 112), colorScheme: .light, displayScale: 2)
         #expect(!store.isComplete(week: week, days: days, visible: visible, spec: narrower))
+        let highContrast = MonthWeekImageStore.Spec(size: Self.size, colorScheme: .light, contrast: .increased, displayScale: 2)
+        #expect(!store.isComplete(week: week, days: days, visible: visible, spec: highContrast))
         // 取り出しだけでは捨てない。違う条件で記憶したときに、すべて捨てる。
         #expect(store.weekCount == 3)
         preparation.prepareWeek(week, geometry: geometry, spec: dark, store: store)

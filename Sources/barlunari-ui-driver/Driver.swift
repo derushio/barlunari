@@ -67,6 +67,13 @@ final class Driver {
             case "hover":
                 let (x, y) = try point(words)
                 try harness.hover(x: x, y: y)
+            case "press":
+                let (x, y) = try point(words)
+                step += 1
+                let url = directory.appendingPathComponent("\(String(format: "%03d", step))-press.png")
+                try await harness.press(x: x, y: y, to: url)
+                await harness.settle()
+                return ("step=\(String(format: "%03d", step)) cmd=\"\(command)\" png=\(url.path) state: \(harness.stateSummary)", false)
             case "scroll":
                 guard words.count == 4 || words.count == 5, let x = Double(words[1]), let y = Double(words[2]), let dy = Double(words[3]) else {
                     throw DriverError.message("使い方: scroll <x> <y> <dy> [trackpad|wheel|fling|drag]")
@@ -110,12 +117,15 @@ final class Driver {
                 harness.setAppearance(dark: words[1] == "dark")
                 label = "appearance-\(words[1])"
             case "settings":
-                guard words.count >= 2, ["open", "close", "weekday"].contains(words[1]) else {
-                    throw DriverError.message("使い方: settings open|close|weekday <システム|曜日の名前>")
+                guard words.count >= 2, ["open", "close", "tab", "weekday"].contains(words[1]) else {
+                    throw DriverError.message("使い方: settings open|close|tab <一般|カレンダー|残り時間>|weekday <システム|曜日の名前>")
                 }
                 switch words[1] {
                 case "open": try await harness.openSettings()
                 case "close": try harness.closeSettings()
+                case "tab":
+                    guard words.count == 3 else { throw DriverError.message("使い方: settings tab <一般|カレンダー|残り時間>") }
+                    try await harness.selectSettingsTab(named: words[2])
                 default:
                     guard words.count == 3 else { throw DriverError.message("使い方: settings weekday <システム|曜日の名前>") }
                     try await harness.selectFirstWeekday(named: words[2])

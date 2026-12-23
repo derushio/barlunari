@@ -6,7 +6,7 @@ import Testing
 
 @testable import BarlunariPresentation
 
-/// 設定の「辞退した予定を表示」が、開いているポップオーバーの一覧・日の欄・月のマス目に反映されること。
+/// 設定の「辞退した予定を一覧と日の欄に表示」が、開いているポップオーバーの一覧・日の欄・月のマス目に反映されること。
 @MainActor
 @Suite struct ShowDeclinedEventsTests {
     let oct24 = SampleData.day(2026, 10, 24)

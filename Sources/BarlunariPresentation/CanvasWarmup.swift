@@ -22,7 +22,7 @@ final class CanvasWarmup {
     /// 月表示で、見えている週の前後の週を先に用意する仕組み。コンパクト表示では `nil`。
     @ObservationIgnored var preparation: MonthIdlePreparation?
     /// 先に用意する週の中心（一番上に一部でも見えている週）と、行の大きさ。`WeekScrollView` が更新する。
-    @ObservationIgnored var preparationPlace: (firstVisibleWeek: Int, size: CGSize, colorScheme: ColorScheme, displayScale: CGFloat)?
+    @ObservationIgnored var preparationPlace: (firstVisibleWeek: Int, size: CGSize, colorScheme: ColorScheme, contrast: ColorSchemeContrast, displayScale: CGFloat)?
     /// スクロールの途中。先に用意する処理は、スクロールの途中では行わない。
     @ObservationIgnored private(set) var isScrolling = false
     @ObservationIgnored private var scrollEndTask: Task<Void, Never>?
@@ -112,7 +112,7 @@ final class CanvasWarmup {
     private func preparationTarget() -> MonthIdlePreparation.Target? {
         guard let preparation, let place = preparationPlace, place.size.width > 0 else { return nil }
         let target = preparation.target(
-            firstVisibleWeek: place.firstVisibleWeek, size: place.size, colorScheme: place.colorScheme, displayScale: place.displayScale
+            firstVisibleWeek: place.firstVisibleWeek, size: place.size, colorScheme: place.colorScheme, contrast: place.contrast, displayScale: place.displayScale
         )
         return preparation.needsWork(target) ? target : nil
     }

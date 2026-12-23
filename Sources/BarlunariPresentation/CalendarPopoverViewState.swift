@@ -51,6 +51,26 @@ public struct MonthWeekState: Equatable, Sendable {
     public let layout: MonthWeekLayout
 }
 
+/// 予定の一覧と日の欄で、いちばん先に目に入るようにする予定。
+///
+/// 残り時間の対象の予定だけに付ける（`CountdownTargetPolicy`）。辞退した予定と終日の予定には付けない。
+public enum EventEmphasis: Equatable, Sendable {
+    case none
+    /// メニューバーの残り時間が示す、次の予定（`NextEventCountdown`）。同じ時刻に始まる予定が複数あれば、すべてに付ける。
+    case next
+    /// いま行われている予定。
+    case ongoing
+
+    /// 状態の語と VoiceOver で読む文字。`none` は `nil`。
+    public var label: String? {
+        switch self {
+        case .none: nil
+        case .next: "次の予定"
+        case .ongoing: "進行中"
+        }
+    }
+}
+
 /// 予定一覧の 1 行の表示内容。
 public struct AgendaRowState: Identifiable, Equatable, Sendable {
     public let id: CalendarEvent.Identity
@@ -63,10 +83,14 @@ public struct AgendaRowState: Identifiable, Equatable, Sendable {
     public let hasMeetingURL: Bool
     public let attendance: ListedAttendance
     public let countdownMark: CountdownMark
+    public let emphasis: EventEmphasis
 
-    /// VoiceOver に読ませる文。時刻、タイトル、場所、出欠、残り時間の対象の順。
+    /// 時刻の隣に出す状態の語。次の予定か進行中か、出欠の順。
+    public var statusLabels: [String] { [emphasis.label, attendance.label].compactMap { $0 } }
+
+    /// VoiceOver に読ませる文。次の予定か進行中か、時刻、タイトル、場所、出欠、残り時間の対象の順。
     public var accessibilityLabel: String {
-        [timeText, title, location, attendance.label, countdownMark.label].compactMap { $0 }.joined(separator: "、")
+        [emphasis.label, timeText, title, location, attendance.label, countdownMark.label].compactMap { $0 }.joined(separator: "、")
     }
 }
 
@@ -78,6 +102,8 @@ public struct AgendaSectionState: Identifiable, Equatable, Sendable {
     /// 今日なら「今日」、翌日なら「明日」。
     public let relativeLabel: String?
     public let rows: [AgendaRowState]
+    /// 時刻の経過で行の見た目（終わった予定、次の予定、進行中）が変わる日か。`true` の日だけ、1 分ごとに作り直す。
+    public let changesWithTime: Bool
     /// 予定を取得済みの日か。`false` の日は予定がないのではなく未取得なので、「予定はありません」を出してはいけない。
     public let isLoaded: Bool
 
@@ -96,10 +122,11 @@ public struct DayScheduleItem: Identifiable, Equatable, Sendable {
     public let isPast: Bool
     public let attendance: ListedAttendance
     public let countdownMark: CountdownMark
+    public let emphasis: EventEmphasis
 
-    /// VoiceOver に読ませる文。時刻、タイトル、カレンダーの名前、出欠、残り時間の対象の順。
+    /// VoiceOver に読ませる文。次の予定か進行中か、時刻、タイトル、カレンダーの名前、出欠、残り時間の対象の順。
     public var accessibilityLabel: String {
-        [timeText, title, calendarName, attendance.label, countdownMark.label].compactMap { $0 }.joined(separator: "、")
+        [emphasis.label, timeText, title, calendarName, attendance.label, countdownMark.label].compactMap { $0 }.joined(separator: "、")
     }
 }
 

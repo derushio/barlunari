@@ -5,7 +5,7 @@ import SwiftUI
 
 /// 見出しの、表示するカレンダーの一覧を開閉するボタン。読む値は `isCalendarFilterOpen`。
 ///
-/// 開いている間は塗りつぶしのシンボルにして、形でも状態を伝える。
+/// 開いている間は塗りつぶしのシンボルと、アクセント色の面にして、色と形で状態を伝える。
 struct CalendarFilterButton: View {
     let viewModel: CalendarPopoverViewModel
 
@@ -14,6 +14,7 @@ struct CalendarFilterButton: View {
         Button { viewModel.toggleCalendarFilter() } label: {
             Image(systemName: isOpen ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
+        .buttonStyle(ToolbarButtonStyle(isActive: isOpen))
         .help("表示するカレンダー")
         .accessibilityLabel("表示するカレンダー")
         .accessibilityValue(isOpen ? "開いています" : "閉じています")
@@ -28,18 +29,15 @@ struct CalendarFilterView: View {
     let viewModel: CalendarPopoverViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("表示するカレンダー").font(.headline)
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            HStack {
+                Text("表示するカレンダー").font(Theme.Text.heading)
                 Spacer()
-                Button { viewModel.closeCalendarFilter() } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
-                    .help("閉じる")
-                    .accessibilityLabel("表示するカレンダーを閉じる")
+                CloseButton(accessibilityLabel: "表示するカレンダーを閉じる") { viewModel.closeCalendarFilter() }
             }
             content
             if let error = viewModel.calendarFilterError {
-                Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Text(error).font(Theme.Text.meta).foregroundStyle(Theme.Ink.error).fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -50,35 +48,21 @@ struct CalendarFilterView: View {
     private var content: some View {
         switch viewModel.calendarFilterPhase {
         case .loading:
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 60)
+            LoadingIndicator().frame(maxWidth: .infinity, maxHeight: .infinity)
         case .unavailable(let text):
-            Text(text)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            StatusMessage(text: text) {}.frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded:
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: Theme.Space.l) {
                     ForEach(viewModel.calendarFilterSections) { section in
                         CalendarFilterAccountGroup(viewModel: viewModel, section: section)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            accountsFooter
-        }
-    }
-
-    /// 新しい予定が届かないときに、サインインし直す画面へ案内する。
-    private var accountsFooter: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Divider()
-            Text("新しい予定が届かないアカウントは、「インターネットアカウント」でサインインし直すと同期が再開します。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            // 新しい予定が届かないときに、サインインし直す画面を開く。
             Button("「インターネットアカウント」を開く") { viewModel.openInternetAccounts() }
-                .controlSize(.small)
+                .buttonStyle(ActionButtonStyle(height: Theme.Size.control, fillsWidth: true))
         }
     }
 }
@@ -89,12 +73,12 @@ private struct CalendarFilterAccountGroup: View {
     let section: CalendarAccountSection
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
             CheckboxButton(title: section.title, accessibilityName: section.title, state: section.checkState, isBold: true) {
                 let isVisible = section.checkState.nextIsVisible
                 Task { await viewModel.setVisibility(ofAccount: section.id, isVisible: isVisible) }
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
                 ForEach(section.items) { item in
                     CheckboxButton(
                         title: item.calendar.name, accessibilityName: item.calendar.name,
@@ -104,7 +88,7 @@ private struct CalendarFilterAccountGroup: View {
                     }
                 }
             }
-            .padding(.leading, 20)
+            .padding(.leading, Theme.Space.xl + Theme.Space.xs)
         }
         .accessibilityElement(children: .contain)
     }
@@ -130,7 +114,7 @@ private struct CheckboxButton: NSViewRepresentable {
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton(checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.clicked(_:)))
         button.allowsMixedState = true
-        button.font = .systemFont(ofSize: NSFont.systemFontSize, weight: isBold ? .semibold : .regular)
+        button.font = Theme.Text.checkbox(isBold: isBold)
         button.lineBreakMode = .byTruncatingTail
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         if isBold { button.setAccessibilityHelp("このアカウントのカレンダーをまとめて表示・非表示にします") }
@@ -156,7 +140,7 @@ private struct CheckboxButton: NSViewRepresentable {
 
     /// 色の丸の画像を文字の前に付けたタイトル。
     private static func attributedTitle(_ title: String, swatch: CalendarColor, isBold: Bool) -> NSAttributedString {
-        let diameter: CGFloat = 10
+        let diameter = Theme.Size.swatch
         let image = NSImage(size: NSSize(width: diameter, height: diameter), flipped: false) { rect in
             // 描く時点の外観で色を選ぶ。ライトとダークが切り替わっても、画像を作り直さずに合う。
             let isDark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -172,7 +156,7 @@ private struct CheckboxButton: NSViewRepresentable {
         attachment.bounds = CGRect(x: 0, y: -1, width: diameter, height: diameter)
         let result = NSMutableAttributedString(attachment: attachment)
         result.append(NSAttributedString(string: "  " + title))
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: isBold ? .semibold : .regular)
+        let font = Theme.Text.checkbox(isBold: isBold)
         result.addAttributes([.font: font, .foregroundColor: NSColor.labelColor], range: NSRange(location: 0, length: result.length))
         return result
     }

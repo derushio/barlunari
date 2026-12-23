@@ -30,6 +30,7 @@ final class Harness {
     /// 出欠の回答を受け取るフェイク。成功した回答は予定のリポジトリに反映し、実機の保存後と同じ変更通知を送る。
     private let responder: FakeEventResponder
     private let calendarAppOpener = FakeCalendarAppOpener()
+    private let urlOpener = FakeURLOpener()
     private var isRSVPFailing = false
     /// パネル下部の「設定」と「終了」が押された回数。押し間違えたボタンを状態の行から判別するために数える。
     private let footerActions = FooterActionLog()
@@ -51,6 +52,7 @@ final class Harness {
     private var storeSummary = "残り時間に含めないタイトル=0件[] 以前の形式=0件"
     /// `settings open` で作る、設定画面のオフスクリーンのウインドウ。開いている間だけ持つ。
     private var settingsWindow: NSWindow?
+    private var settingsTabs: SettingsTabViewController?
     /// click、hover、scroll、key、screenshot の対象のウインドウ。設定を開いている間は設定画面、そうでなければポップオーバー。
     private var targetWindow: NSWindow { settingsWindow ?? panel }
     private var hosting: NSView { targetWindow.contentView ?? NSView() }
@@ -173,7 +175,7 @@ final class Harness {
             respondToEvent: RespondToEventUseCase(responder: responder),
             openEventInCalendarApp: OpenEventInCalendarAppUseCase(opener: calendarAppOpener),
             dateProvider: dateProvider,
-            urlOpener: FakeURLOpener(),
+            urlOpener: urlOpener,
             changeNotifier: changeNotifier,
             loadDisplayMode: LoadDisplayModeUseCase(store: displayModeStore),
             saveDisplayMode: SaveDisplayModeUseCase(store: displayModeStore),
@@ -271,13 +273,7 @@ final class Harness {
     /// 開くたびに `SettingsView` を作り直すので、設定画面を開き直したときに保存した値を表示することも確かめられる。
     func openSettings() async throws {
         guard settingsWindow == nil else { throw DriverError.message("設定はすでに開いている。閉じるには settings close") }
-        let hostingView = NSHostingView(rootView: SettingsView(viewModel: settingsViewModel).background(Color(nsColor: .windowBackgroundColor)))
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: SettingsView.width, height: SettingsView.height),
-            styleMask: [.borderless], backing: .buffered, defer: false
-        )
-        window.contentView = hostingView
-        window.isReleasedWhenClosed = false
+        let (window, tabs) = SettingsWindowController.makeWindow(viewModel: settingsViewModel)
         window.appearance = panel.appearance
         window.alphaValue = 0
         window.ignoresMouseEvents = true
@@ -286,6 +282,17 @@ final class Harness {
         window.setFrameOrigin(panel.frame.origin)
         window.orderBack(nil)
         settingsWindow = window
+        settingsTabs = tabs
+        await settle()
+    }
+
+    /// 設定のタブを選ぶ。名前は `一般`、`カレンダー`、`残り時間`。タブはウインドウのツールバーにあり、内容の座標では押せないため、名前で選ぶ。
+    func selectSettingsTab(named name: String) async throws {
+        guard let settingsTabs else { throw DriverError.message("設定は開いていない。開くには settings open") }
+        guard let tab = SettingsTab.allCases.first(where: { $0.title == name }) else {
+            throw DriverError.message("タブがない: \(name)。\(SettingsTab.allCases.map(\.title).joined(separator: "、")) から選ぶ")
+        }
+        settingsTabs.select(tab)
         await settle()
     }
 
@@ -311,6 +318,7 @@ final class Harness {
         guard let window = settingsWindow else { throw DriverError.message("設定は開いていない。開くには settings open") }
         window.orderOut(nil)
         settingsWindow = nil
+        settingsTabs = nil
     }
 
     // MARK: 同期
@@ -518,7 +526,7 @@ final class Harness {
         let settings = settingsOpener.openedDestinations.isEmpty ? "" : " システム設定=\(settingsOpener.openedDestinations)"
         let hiddenCount = viewModel.calendarFilterSections.flatMap(\.items).filter { !$0.isVisible }.count
         let filter = "\(viewModel.isCalendarFilterOpen ? "開" : "閉")(\(viewModel.calendarFilterPhase) 非表示=\(hiddenCount)件)"
-        return "\(settingsSummary) 設定を開いた=\(footerActions.openSettingsCount)回 終了=\(footerActions.quitCount)回 モード=\(viewModel.displayMode.rawValue) カレンダー一覧=\(filter) 選択日=\(viewModel.selectedDay) 表示月=\(viewModel.displayedMonth) 状態=\(viewModel.phase) 詳細=\(detail) 一覧=\(viewModel.agendaDayCount)日 選択日の件数=\(rows)件(終日\(schedule.allDay.count) 時刻付き\(schedule.blocks.count))\(escape)\(settings)\(rsvpSummary)\(countdownCheckboxSummary) \(storeSummary) \(menuBarSummary) 回答=\(responder.responses.count)件 回答失敗=\(isRSVPFailing ? "on" : "off") カレンダーで開いた=\(calendarAppOpener.openedEvents.count)件 取得=\(eventRepository.fetchCount)回 同期要求=\(sourceRefresher.refreshCount)回 画像=\(viewModel.monthImageUsage.bytes / 1024 / 1024)MB/\(viewModel.monthImageUsage.weeks)週"
+        return "\(settingsSummary) 設定を開いた=\(footerActions.openSettingsCount)回 終了=\(footerActions.quitCount)回 モード=\(viewModel.displayMode.rawValue) カレンダー一覧=\(filter) 選択日=\(viewModel.selectedDay) 表示月=\(viewModel.displayedMonth) 状態=\(viewModel.phase) 詳細=\(detail) 一覧=\(viewModel.agendaDayCount)日 選択日の件数=\(rows)件(終日\(schedule.allDay.count) 時刻付き\(schedule.blocks.count))\(escape)\(settings)\(rsvpSummary)\(countdownCheckboxSummary) \(storeSummary) \(menuBarSummary) 回答=\(responder.responses.count)件 回答失敗=\(isRSVPFailing ? "on" : "off") カレンダーで開いた=\(calendarAppOpener.openedEvents.count)件 開いた URL=\(urlOpener.openedURLs.count)件[\(urlOpener.openedURLs.last?.absoluteString ?? "")] 取得=\(eventRepository.fetchCount)回 同期要求=\(sourceRefresher.refreshCount)回 画像=\(viewModel.monthImageUsage.bytes / 1024 / 1024)MB/\(viewModel.monthImageUsage.weeks)週"
     }
 
     // MARK: イベントの合成
@@ -583,6 +591,39 @@ final class Harness {
         while let rest = NSApplication.shared.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
             deliver(rest)
         }
+    }
+
+    /// `press` が押下中に撮った PNG。
+    private var pressedImage: Data?
+
+    /// ボタンを押したままの表示を `url` に書き、ボタンの外で離す。押したボタンの操作は実行されない。
+    ///
+    /// AppKit のボタンは mouseDown の中で追跡ループを回すので、撮影と mouseUp は、追跡ループの中でも動くタイマーから行う。
+    func press(x: Double, y: Double, to url: URL) async throws {
+        let point = try windowPoint(x, y)
+        let outside = NSPoint(x: -100, y: -100)
+        deliver(try makeMouse(.mouseMoved, at: point, clickCount: 0, pressure: 0))
+        await pump(0.2)
+        pressedImage = nil
+        let timer = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pressedImage = self.capture()?.png
+                for type in [NSEvent.EventType.leftMouseDragged, .leftMouseUp] {
+                    guard let event = try? self.makeMouse(type, at: outside, pressure: 0) else { continue }
+                    NSApplication.shared.postEvent(event, atStart: false)
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .eventTracking)
+        deliver(try makeMouse(.leftMouseDown, at: point, pressure: 1))
+        while pressedImage == nil, timer.isValid { await pump(0.02) }
+        while let rest = NSApplication.shared.nextEvent(
+            matching: [.leftMouseDragged, .leftMouseUp], until: .distantPast, inMode: .default, dequeue: true
+        ) { deliver(rest) }
+        guard let image = pressedImage else { throw DriverError.message("押下中の表示を撮れなかった") }
+        try image.write(to: url)
     }
 
     func pressEscape() async throws {

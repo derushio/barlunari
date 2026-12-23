@@ -46,7 +46,7 @@ private struct PanelMaterial: NSViewRepresentable {
 @MainActor
 public final class MenuBarPanel: NSPanel {
     /// 角丸の半径。
-    public static let cornerRadius: CGFloat = 12
+    public static let cornerRadius: CGFloat = Theme.Radius.panel
 
     public private(set) var anchor: PopoverAnchor?
     /// Esc が、ウインドウまで届く前に呼ばれる。SwiftUI の `onExitCommand` を経由せず、同じ規則で処理するため。

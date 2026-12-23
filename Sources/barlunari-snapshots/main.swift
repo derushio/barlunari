@@ -39,6 +39,19 @@ actor SnapshotEventRepository: CalendarEventRepository {
     }
 }
 
+/// カレンダーの一覧を返さずに止まるリポジトリ。一覧の読み込み中の見た目を描くために使う。
+struct SuspendedCalendarRepository: CalendarRepository {
+    func accounts() async throws -> [UserAccount] {
+        await neverReturn()
+        return []
+    }
+
+    func calendars() async throws -> [UserCalendar] {
+        await neverReturn()
+        return []
+    }
+}
+
 /// 組み立て済みの ViewModel 群。状態ごとに作り直す。
 @MainActor
 struct Fixture {
@@ -60,20 +73,25 @@ struct Fixture {
         rsvpOutcome: EventResponseOutcome = .saved,
         hiddenCalendars: [UserCalendar] = [],
         countdownExcludedCalendars: [UserCalendar] = [],
-        countdownExcludedTitles: [String] = []
+        countdownExcludedTitles: [String] = [],
+        now: Date = SampleData.now,
+        suspendsCalendars: Bool = false,
+        settingsError: (any Error)? = nil
     ) {
         responder = FakeEventResponder(failure: rsvpFailure, outcome: rsvpOutcome)
         let firstWeekdayStore = InMemoryFirstWeekdayStore(value: firstWeekday)
-        let dateProvider = FirstWeekdayOverridingDateProvider(base: FixedDateProvider(), store: firstWeekdayStore)
+        let dateProvider = FirstWeekdayOverridingDateProvider(base: FixedDateProvider(now: now), store: firstWeekdayStore)
         let authorizer = FakeCalendarAccessAuthorizer(status: status)
-        let calendarRepository = InMemoryCalendarRepository(accounts: accounts, calendars: calendars)
+        let calendarRepository: any CalendarRepository = suspendsCalendars
+            ? SuspendedCalendarRepository() : InMemoryCalendarRepository(accounts: accounts, calendars: calendars)
         let eventRepository = SnapshotEventRepository(events: sampleEvents, error: eventError)
         events = eventRepository
         var hidden = CalendarVisibility()
         hiddenCalendars.forEach { hidden.hide($0.id) }
         let visibility = InMemoryCalendarVisibilityRepository(visibility: hidden)
         let countdownSettings = InMemoryCountdownTitleSettingsRepository(
-            settings: CountdownTitleSettings(choices: Dictionary(uniqueKeysWithValues: countdownExcludedTitles.map { ($0, false) }))
+            settings: CountdownTitleSettings(choices: Dictionary(uniqueKeysWithValues: countdownExcludedTitles.map { ($0, false) })),
+            error: settingsError
         )
         let countdownCalendarSettings = InMemoryCountdownCalendarSettingsRepository(
             settings: CountdownCalendarSettings(excludedCalendars: Set(countdownExcludedCalendars.map(\.id)))
@@ -83,7 +101,7 @@ struct Fixture {
             legacyStore: InMemoryLegacyCountdownEventChoicesStore(), titleSettingsRepository: countdownSettings,
             calendarSettingsRepository: countdownCalendarSettings
         )
-        let launchAtLogin = FakeLaunchAtLoginService(isEnabled: true)
+        let launchAtLogin = FakeLaunchAtLoginService(isEnabled: true, setEnabledError: settingsError)
         let requestAccess = RequestCalendarAccessUseCase(authorizer: authorizer)
         let openSystemSettings = OpenSystemSettingsUseCase(opener: FakeSystemSettingsOpener())
         let notifier = DataChangeNotifier()
@@ -154,13 +172,39 @@ enum SnapshotError: Error {
     case renderFailed(String)
 }
 
+/// PNG に描く外観。ファイル名の末尾に `suffix` を付ける。
+struct SnapshotAppearance {
+    let suffix: String
+    let name: NSAppearance.Name
+
+    static let light = SnapshotAppearance(suffix: "light", name: .aqua)
+    static let dark = SnapshotAppearance(suffix: "dark", name: .darkAqua)
+    /// 「コントラストを上げる」をオンにしたときに AppKit が返す外観。
+    static let contrastLight = SnapshotAppearance(suffix: "contrast-light", name: .accessibilityHighContrastAqua)
+    static let contrastDark = SnapshotAppearance(suffix: "contrast-dark", name: .accessibilityHighContrastDarkAqua)
+
+    static let both = [light, dark]
+
+    static func isHighContrast(_ name: NSAppearance.Name) -> Bool {
+        name == .accessibilityHighContrastAqua || name == .accessibilityHighContrastDarkAqua
+    }
+    static let all = [light, dark, contrastLight, contrastDark]
+}
+
 /// `view` を、画面に出さないウィンドウの中で描いて PNG にする。
 @MainActor
-func render(_ view: some View, appearance: NSAppearance.Name, to url: URL) async throws {
+func render(
+    _ view: some View, appearance: NSAppearance.Name, to url: URL
+) async throws {
     // cacheDisplay はウィンドウの背景を含まないため、背景は View の側に敷く。
     // SwiftUI の配色は NSApp の外観に従うので、描く間だけ外観を切り替える。
     NSApplication.shared.appearance = NSAppearance(named: appearance)
-    let hosting = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
+    let hosting = NSHostingView(
+        // アプリのパネルは key で開くので、標準のコントロールを、アクティブなウインドウの見た目で描く。
+        rootView: view.background(Color(nsColor: .windowBackgroundColor)).environment(\.controlActiveState, .key)
+            // 「コントラストを上げる」の値は、ウインドウの外観からは伝わらず、システムの設定から決まるので、外観に合わせて渡す。
+            .environment(\._colorSchemeContrast, SnapshotAppearance.isHighContrast(appearance) ? .increased : .standard)
+    )
     hosting.appearance = NSAppearance(named: appearance)
     let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
@@ -230,6 +274,13 @@ func runSnapshots(outputDirectory: URL) async throws {
     }
     func output(_ name: String) -> URL { outputDirectory.appendingPathComponent("\(name).png") }
 
+    /// ライトとダークの PNG を、`<名前>-light` と `<名前>-dark` に書く。
+    func renderBoth(_ view: some View, named name: String, appearances: [SnapshotAppearance] = SnapshotAppearance.both) async throws {
+        for appearance in appearances {
+            try await render(view, appearance: appearance.name, to: output("\(name)-\(appearance.suffix)"))
+        }
+    }
+
     func popoverView(_ fixture: Fixture, visibleFrame: CGRect = snapshotVisibleFrame) -> some View {
         CalendarPopoverView(viewModel: fixture.popover, openSettings: {}, quit: {}, visibleFrame: visibleFrame)
     }
@@ -280,7 +331,7 @@ func runSnapshots(outputDirectory: URL) async throws {
         fixture.popover.reload()
         await fixture.popover.waitForLoad()
         try showDetail(titled: "夕食", in: fixture)
-        try await render(popoverView(fixture), appearance: .aqua, to: output("popover-detail-minimal"))
+        try await renderBoth(popoverView(fixture), named: "popover-detail-minimal")
     }
 
     // 残り時間の対象のチェックボックス。オン（既定）とオフ（除外した後）を、ライトとダークで描く。
@@ -346,7 +397,7 @@ func runSnapshots(outputDirectory: URL) async throws {
         await fixture.popover.waitForLoad()
         fixture.popover.showDetail(of: invitationID)
         await fixture.popover.respond(.declined)
-        try await render(popoverView(fixture), appearance: .aqua, to: output("popover-detail-rsvp-declined-light"))
+        try await renderBoth(popoverView(fixture), named: "popover-detail-rsvp-declined")
     }
     for (name, appearance) in [("popover-detail-rsvp-error-light", NSAppearance.Name.aqua), ("popover-detail-rsvp-error-dark", .darkAqua)] {
         let fixture = Fixture(rsvpFailure: EventResponseError.saveFailed)
@@ -363,7 +414,7 @@ func runSnapshots(outputDirectory: URL) async throws {
         await fixture.popover.waitForLoad()
         fixture.popover.showDetail(of: invitationID)
         await fixture.popover.respond(.accepted)
-        try await render(popoverView(fixture), appearance: .aqua, to: output("popover-detail-rsvp-alarms-light"))
+        try await renderBoth(popoverView(fixture), named: "popover-detail-rsvp-alarms")
     }
 
     // ポップオーバー（月曜始まりの別の日を選択した状態）
@@ -371,7 +422,7 @@ func runSnapshots(outputDirectory: URL) async throws {
         let fixture = Fixture()
         fixture.popover.select(SampleData.day(2026, 10, 27))
         await fixture.popover.waitForLoad()
-        try await render(popoverView(fixture), appearance: .aqua, to: output("popover-selected-other-day"))
+        try await renderBoth(popoverView(fixture), named: "popover-selected-other-day")
     }
 
     // ポップオーバー（未回答の予定を含む日を選択した状態）。
@@ -392,7 +443,7 @@ func runSnapshots(outputDirectory: URL) async throws {
     for (name, fixture) in guides {
         fixture.popover.reload()
         await fixture.popover.waitForLoad()
-        try await render(popoverView(fixture), appearance: .aqua, to: output(name))
+        try await renderBoth(popoverView(fixture), named: name)
     }
 
     // 読み込み済みのあと、読み込み直している状態（「予定はありません」を出さない）。
@@ -402,7 +453,7 @@ func runSnapshots(outputDirectory: URL) async throws {
     await navigating.events.suspendFutureRequests()
     navigating.popover.reload()
     while !navigating.popover.isLoading { await Task.yield() }
-    try await render(popoverView(navigating), appearance: .aqua, to: output("popover-reloading"))
+    try await renderBoth(popoverView(navigating), named: "popover-reloading")
 
     // 月表示。入りきらない日、週をまたぐバー、日をまたぐ予定、長いタイトルを含むサンプルで描く。
     func monthFixture(
@@ -433,7 +484,7 @@ func runSnapshots(outputDirectory: URL) async throws {
     do {
         let fixture = await loadedMonth()
         fixture.popover.showDetail(of: invitationID)
-        try await render(popoverView(fixture), appearance: .aqua, to: output("month-detail-rsvp-light"))
+        try await renderBoth(popoverView(fixture), named: "month-detail-rsvp")
     }
     func openedCalendarFilter(_ fixture: Fixture) async {
         fixture.popover.reload()
@@ -447,27 +498,27 @@ func runSnapshots(outputDirectory: URL) async throws {
     let twoColumnFrame = CGRect(x: 0, y: 0, width: 1440, height: 1215)
     do {
         let fixture = await loadedMonth()
-        try await render(popoverView(fixture, visibleFrame: twoColumnFrame), appearance: .aqua, to: output("month-two-column-light"))
+        try await renderBoth(popoverView(fixture, visibleFrame: twoColumnFrame), named: "month-two-column")
         fixture.popover.showDetail(of: try eventID(titled: "デザインレビュー"))
-        try await render(popoverView(fixture, visibleFrame: twoColumnFrame), appearance: .aqua, to: output("month-two-column-detail-light"))
+        try await renderBoth(popoverView(fixture, visibleFrame: twoColumnFrame), named: "month-two-column-detail")
     }
     do {
         let fixture = monthFixture()
         await openedCalendarFilter(fixture)
-        try await render(popoverView(fixture, visibleFrame: twoColumnFrame), appearance: .aqua, to: output("month-two-column-calendars-light"))
+        try await renderBoth(popoverView(fixture, visibleFrame: twoColumnFrame), named: "month-two-column-calendars")
     }
     // 日の欄。選択日のスケジュール（今日、予定の多い日、重なる予定の日、予定のない日、詳細からの戻り）を描く。
     do {
         // 今日（既定の選択日）。現在時刻の線と、過去の予定の薄め。
         let fixture = await loadedMonth()
-        try await render(popoverView(fixture), appearance: .aqua, to: output("month-day-today"))
+        try await renderBoth(popoverView(fixture), named: "month-day-today")
     }
     do {
         let fixture = await loadedMonth()
         fixture.popover.showSchedule(of: SampleData.day(2026, 10, 22))
-        try await render(popoverView(fixture), appearance: .aqua, to: output("month-day-events"))
+        try await renderBoth(popoverView(fixture), named: "month-day-events")
         fixture.popover.showDetail(of: try eventID(titled: "レビュー"))
-        try await render(popoverView(fixture), appearance: .aqua, to: output("month-day-events-detail"))
+        try await renderBoth(popoverView(fixture), named: "month-day-events-detail")
     }
     for (name, appearance) in [("month-day-overlap-light", NSAppearance.Name.aqua), ("month-day-overlap-dark", .darkAqua)] {
         let fixture = await loadedMonth()
@@ -503,7 +554,7 @@ func runSnapshots(outputDirectory: URL) async throws {
         let fixture = await loadedMarkMonth()
         try await markCountdown(fixture, titles: marked)
         fixture.popover.showSchedule(of: SampleData.day(2026, 10, 23))
-        try await render(popoverView(fixture, visibleFrame: twoColumnFrame), appearance: .aqua, to: output("month-two-column-countdown-marks-light"))
+        try await renderBoth(popoverView(fixture, visibleFrame: twoColumnFrame), named: "month-two-column-countdown-marks")
     }
     for (name, appearance) in [("popover-countdown-marks-light", NSAppearance.Name.aqua), ("popover-countdown-marks-dark", .darkAqua)] {
         let fixture = Fixture(countdownExcludedCalendars: [SampleData.workCalendar])
@@ -538,21 +589,21 @@ func runSnapshots(outputDirectory: URL) async throws {
         let fixture = Fixture(events: SampleData.monthViewEvents, displayMode: .month, firstWeekday: .monday)
         fixture.popover.reload()
         await fixture.popover.waitForLoad()
-        try await render(popoverView(fixture), appearance: .aqua, to: output("month-first-weekday-monday-light"))
+        try await renderBoth(popoverView(fixture), named: "month-first-weekday-monday")
     }
     do {
         let fixture = Fixture(firstWeekday: .monday)
         fixture.popover.reload()
         await fixture.popover.waitForLoad()
-        try await render(popoverView(fixture), appearance: .aqua, to: output("popover-first-weekday-monday-light"))
+        try await renderBoth(popoverView(fixture), named: "popover-first-weekday-monday")
     }
-    // 「辞退した予定を表示」をオフにした月表示。10 月 24 日の日の欄から辞退した予定が消え、月のマス目にも出ない。
+    // 「辞退した予定を一覧と日の欄に表示」をオフにした月表示。10 月 24 日の日の欄から辞退した予定が消え、月のマス目にも出ない。
     do {
         let fixture = Fixture(events: SampleData.monthViewEvents, displayMode: .month, showDeclinedEvents: false)
         fixture.popover.reload()
         await fixture.popover.waitForLoad()
         fixture.popover.showSchedule(of: SampleData.day(2026, 10, 24))
-        try await render(popoverView(fixture), appearance: .aqua, to: output("month-day-declined-hidden-light"))
+        try await renderBoth(popoverView(fixture), named: "month-day-declined-hidden")
     }
     // 未回答と辞退の終日の予定。月のマス目の帯と、日の欄の終日の行を確かめる。
     for (name, appearance) in [("month-attendance-allday-light", NSAppearance.Name.aqua), ("month-attendance-allday-dark", .darkAqua)] {
@@ -578,7 +629,7 @@ func runSnapshots(outputDirectory: URL) async throws {
         // 予定のない日。
         let fixture = await loadedMonth()
         fixture.popover.showSchedule(of: SampleData.day(2026, 10, 21))
-        try await render(popoverView(fixture), appearance: .aqua, to: output("month-day-events-empty"))
+        try await renderBoth(popoverView(fixture), named: "month-day-events-empty")
     }
     do {
         // 予定の多い日（密なサンプル）。
@@ -586,14 +637,14 @@ func runSnapshots(outputDirectory: URL) async throws {
         fixture.popover.reload()
         await fixture.popover.waitForLoad()
         fixture.popover.showSchedule(of: SampleData.day(2026, 10, 27))
-        try await render(popoverView(fixture), appearance: .aqua, to: output("month-day-dense"))
+        try await renderBoth(popoverView(fixture), named: "month-day-dense")
     }
     // 月表示で次の月へ移った状態。
     do {
         let fixture = await loadedMonth()
         fixture.popover.showNextMonth()
         await pump(0.8)
-        try await render(popoverView(fixture), appearance: .aqua, to: output("month-next-month"))
+        try await renderBoth(popoverView(fixture), named: "month-next-month")
     }
     // 案内とエラー。読み込み中の状態（初回）も描く。
     let monthGuides: [(String, Fixture)] = [
@@ -604,14 +655,14 @@ func runSnapshots(outputDirectory: URL) async throws {
     for (name, fixture) in monthGuides {
         fixture.popover.reload()
         await fixture.popover.waitForLoad()
-        try await render(popoverView(fixture), appearance: .aqua, to: output(name))
+        try await renderBoth(popoverView(fixture), named: name)
     }
     do {
         let fixture = monthFixture()
         await fixture.events.suspendFutureRequests()
         fixture.popover.reload()
         while !fixture.popover.isLoading { await Task.yield() }
-        try await render(popoverView(fixture), appearance: .aqua, to: output("month-loading"))
+        try await renderBoth(popoverView(fixture), named: "month-loading")
     }
 
     // 表示するカレンダーの一覧。月表示とコンパクト表示を、ライトとダークで描く。
@@ -630,11 +681,17 @@ func runSnapshots(outputDirectory: URL) async throws {
     // 設定の一般タブと、2 アカウントのカレンダータブ。
     let settings = Fixture()
     await settings.settings.load()
-    for (name, tab) in [("general", SettingsView.Tab.general), ("calendars", .calendars)] {
-        try await render(SettingsView(viewModel: settings.settings, initialTab: tab), appearance: .aqua, to: output("settings-\(name)"))
+    for (name, tab) in [("general", SettingsTab.general), ("calendars", .calendars)] {
+        try await renderBoth(SettingsView(viewModel: settings.settings, tab: tab), named: "settings-\(name)")
     }
-    // アプリと同じタイトルバー付きのウインドウ。タブの切り替えの部品とタイトルバーの間の余白を確かめる。
-    try await renderSettingsWindow(settings.settings, to: output("settings-window-light"))
+    // アプリと同じウインドウ。タブの切り替えの部品と、タブごとの高さを確かめる。
+    for appearance in SnapshotAppearance.both {
+        for (name, tab) in [("general", SettingsTab.general), ("calendars", .calendars), ("countdown", .countdown)] {
+            try await renderSettingsWindow(
+                settings.settings, tab: tab, appearance: appearance.name, to: output("settings-window-\(name)-\(appearance.suffix)")
+            )
+        }
+    }
 
     // 設定の「残り時間」タブ。すべて含める状態と、「仕事」を含めず「日本の祝日」（Google）を非表示にした状態。
     for (name, fixture) in [
@@ -648,18 +705,18 @@ func runSnapshots(outputDirectory: URL) async throws {
         )),
     ] {
         await fixture.settings.load()
-        try await render(SettingsView(viewModel: fixture.settings, initialTab: .countdown), appearance: .aqua, to: output(name))
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .countdown), named: name)
     }
 
-    // 「辞退した予定を表示」をオフにして保存したあとに開いた一般タブ。
+    // 「辞退した予定を一覧と日の欄に表示」をオフにして保存したあとに開いた一般タブ。
     let settingsDeclinedOff = Fixture(showDeclinedEvents: false)
     await settingsDeclinedOff.settings.load()
-    try await render(SettingsView(viewModel: settingsDeclinedOff.settings), appearance: .aqua, to: output("settings-general-declined-off"))
+    try await renderBoth(SettingsView(viewModel: settingsDeclinedOff.settings, tab: .general), named: "settings-general-declined-off")
 
     // 「週の始まり」に月曜日を選んで保存したあとに開いた一般タブ。
     let settingsMonday = Fixture(firstWeekday: .monday)
     await settingsMonday.settings.load()
-    try await render(SettingsView(viewModel: settingsMonday.settings), appearance: .aqua, to: output("settings-general-first-weekday-monday"))
+    try await renderBoth(SettingsView(viewModel: settingsMonday.settings, tab: .general), named: "settings-general-first-weekday-monday")
 
     // 設定のカレンダータブの案内。
     let settingsGuides: [(String, Fixture)] = [
@@ -669,7 +726,134 @@ func runSnapshots(outputDirectory: URL) async throws {
     ]
     for (name, fixture) in settingsGuides {
         await fixture.settings.load()
-        try await render(SettingsView(viewModel: fixture.settings, initialTab: .calendars), appearance: .aqua, to: output(name))
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .calendars), named: name)
+    }
+
+    // 進行中の予定がある時刻（14:30。「デザインレビュー」の途中）。
+    let ongoingTime = SampleData.date(2026, 10, 24, 14, 30)
+    for (mode, name) in [(CalendarDisplayMode.compact, "popover-ongoing"), (.month, "month-ongoing")] {
+        let fixture = Fixture(events: SampleData.monthViewEvents, displayMode: mode, now: ongoingTime)
+        fixture.popover.reload()
+        await fixture.popover.waitForLoad()
+        try await renderBoth(popoverView(fixture), named: name)
+    }
+
+    // 次の予定が未回答の時刻（10 月 28 日 14:30。15:00 から「新機能の企画会議」）。
+    do {
+        let fixture = Fixture(events: SampleData.monthViewEvents, now: SampleData.date(2026, 10, 28, 14, 30))
+        fixture.popover.reload()
+        await fixture.popover.waitForLoad()
+        try await renderBoth(popoverView(fixture), named: "popover-next-needs-response")
+        fixture.popover.showDetail(of: invitationID)
+        try await renderBoth(popoverView(fixture), named: "popover-detail-next-needs-response")
+    }
+
+    // 選択日を丸ごと埋める進行中の予定。終日の欄に出る。
+    do {
+        let overnight = CalendarEvent(
+            accountID: SampleData.workCalendar.accountID, id: try EventID("overnight"), calendarID: SampleData.workCalendar.calendarID,
+            title: "夜行の移動", schedule: .timed(DateInterval(
+                start: SampleData.date(2026, 10, 23, 23, 0), end: SampleData.date(2026, 10, 25, 6, 0)
+            )), attendance: .accepted
+        )
+        let fixture = Fixture(events: SampleData.monthViewEvents + [overnight], displayMode: .month)
+        fixture.popover.reload()
+        await fixture.popover.waitForLoad()
+        try await renderBoth(popoverView(fixture), named: "month-ongoing-entire-day")
+    }
+
+    // 詳細のタイトルが長い予定。月表示では 4 行で切り、下の内容を押し出さない。
+    do {
+        let long = SampleData.workEvent(String(repeating: "全社会議に向けた事前資料の読み合わせと論点整理、", count: 20), on: SampleData.today, hour: 15)
+        for (mode, name) in [(CalendarDisplayMode.compact, "popover"), (.month, "month")] {
+            let fixture = Fixture(events: [long], displayMode: mode)
+            fixture.popover.reload()
+            await fixture.popover.waitForLoad()
+            fixture.popover.showDetail(of: long.id)
+            try await renderBoth(popoverView(fixture), named: "\(name)-detail-long-title")
+        }
+    }
+
+    // コンパクト表示の最初の読み込み中。
+    do {
+        let fixture = Fixture()
+        await fixture.events.suspendFutureRequests()
+        fixture.popover.reload()
+        while !fixture.popover.isLoading { await Task.yield() }
+        try await renderBoth(popoverView(fixture), named: "popover-loading")
+    }
+
+    // 出欠の回答の保存中。回答欄のボタンは無効になる。
+    do {
+        let fixture = Fixture()
+        fixture.popover.reload()
+        await fixture.popover.waitForLoad()
+        fixture.popover.showDetail(of: invitationID)
+        fixture.responder.hold()
+        let response = Task { await fixture.popover.respond(.accepted) }
+        while fixture.responder.attemptCount == 0 { await Task.yield() }
+        try await renderBoth(popoverView(fixture), named: "popover-detail-rsvp-responding")
+        fixture.responder.release()
+        await response.value
+    }
+
+    // 表示するカレンダーの一覧の読み込み中と、許可がない状態。
+    do {
+        let fixture = Fixture(suspendsCalendars: true)
+        fixture.popover.openCalendarFilter()
+        try await renderBoth(popoverView(fixture), named: "popover-calendars-loading")
+    }
+    do {
+        let fixture = Fixture(status: .denied)
+        fixture.popover.reload()
+        await fixture.popover.waitForLoad()
+        fixture.popover.openCalendarFilter()
+        await fixture.popover.waitForCalendarFilter()
+        try await renderBoth(popoverView(fixture), named: "popover-calendars-denied")
+    }
+
+    // 設定の、非表示のカレンダー、カレンダーの読み込み中、許可がない「残り時間」タブ、保存の失敗。
+    do {
+        let fixture = Fixture(hiddenCalendars: [SampleData.holidayCalendar])
+        await fixture.settings.load()
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .calendars), named: "settings-calendars-hidden")
+    }
+    do {
+        let fixture = Fixture(suspendsCalendars: true)
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .calendars), named: "settings-calendars-loading")
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .countdown), named: "settings-countdown-loading")
+    }
+    do {
+        let fixture = Fixture(status: .denied)
+        await fixture.settings.load()
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .countdown), named: "settings-countdown-denied")
+    }
+    do {
+        let fixture = Fixture(countdownExcludedTitles: ["朝会"], settingsError: CocoaError(.fileWriteUnknown))
+        await fixture.settings.load()
+        await fixture.settings.setLaunchAtLogin(false)
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .general), named: "settings-general-error")
+    }
+
+    // 「コントラストを上げる」をオンにした外観。
+    for (mode, name) in [(CalendarDisplayMode.compact, "popover"), (.month, "month")] {
+        let fixture = Fixture(events: SampleData.monthViewEvents, displayMode: mode)
+        fixture.popover.reload()
+        await fixture.popover.waitForLoad()
+        try await renderBoth(popoverView(fixture), named: name, appearances: [.contrastLight, .contrastDark])
+        fixture.popover.showDetail(of: invitationID)
+        try await renderBoth(popoverView(fixture), named: "\(name)-detail-rsvp", appearances: [.contrastLight, .contrastDark])
+    }
+    try await renderBoth(SettingsView(viewModel: settings.settings, tab: .general), named: "settings-general", appearances: [.contrastLight, .contrastDark])
+
+    // 共通の部品の、ホバー中の見た目。すべての部品を同じ状態で描く。
+    for (mode, name) in [(CalendarDisplayMode.compact, "popover"), (.month, "month")] {
+        let fixture = Fixture(events: SampleData.monthViewEvents, displayMode: mode)
+        fixture.popover.reload()
+        await fixture.popover.waitForLoad()
+        try await renderBoth(popoverView(fixture).environment(\.showsHoverState, true), named: "\(name)-hover")
+        fixture.popover.showDetail(of: invitationID)
+        try await renderBoth(popoverView(fixture).environment(\.showsHoverState, true), named: "\(name)-detail-hover")
     }
 }
 
@@ -690,14 +874,13 @@ do {
 /// 設定画面を、`SettingsWindowController` と同じタイトルバー付きのウインドウに載せ、タイトルバーを含めて PNG にする。
 /// ウインドウは画面の外に置き、前面にも key にもしない。
 @MainActor
-func renderSettingsWindow(_ viewModel: SettingsViewModel, to url: URL) async throws {
-    NSApplication.shared.appearance = NSAppearance(named: .aqua)
-    let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(viewModel: viewModel)))
-    window.title = "Barlunari の設定"
-    window.styleMask = [.titled, .closable, .miniaturizable]
-    window.appearance = NSAppearance(named: .aqua)
+func renderSettingsWindow(_ viewModel: SettingsViewModel, tab: SettingsTab, appearance: NSAppearance.Name, to url: URL) async throws {
+    NSApplication.shared.appearance = NSAppearance(named: appearance)
+    let (window, tabs) = SettingsWindowController.makeWindow(viewModel: viewModel)
+    tabs.select(tab)
+    window.appearance = NSAppearance(named: appearance)
     window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
-    await pump(0.25)
+    await pump(0.5)
     // タイトルバーはコンテンツビューの外にあるため、その親のウインドウの枠のビューを描く。
     guard let frameView = window.contentView?.superview,
           let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else {

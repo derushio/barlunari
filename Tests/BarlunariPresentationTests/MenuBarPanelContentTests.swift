@@ -70,14 +70,13 @@ struct MenuBarPanelContentTests {
         #expect(panel.frame.maxY == top)
     }
 
-    @Test func コンパクト表示で詳細を開閉すると_パネルの高さが変わり_上端は動かない() async {
+    @Test func コンパクト表示で詳細とカレンダーの一覧を開閉しても_パネルの高さと上端は変わらない() async {
         let harness = Harness(displayMode: .compact)
         let viewModel = await harness.loadedPopover()
         let panel = makePanel(harness)
         panel.place(at: anchor)
         await pump(0.3)
-        let listHeight = panel.frame.height
-        let top = panel.frame.maxY
+        let listFrame = panel.frame
 
         let row = viewModel.selectedSection.rows.first
         guard let row else {
@@ -86,14 +85,32 @@ struct MenuBarPanelContentTests {
         }
         viewModel.showDetail(of: row)
         await pump(0.6)
-        let detailHeight = panel.frame.height
-        #expect(detailHeight != listHeight)
-        #expect(panel.frame.maxY == top)
+        #expect(viewModel.eventDetail != nil)
+        #expect(panel.frame == listFrame)
 
         viewModel.closeDetail()
         await pump(0.6)
-        #expect(panel.frame.height == listHeight)
-        #expect(panel.frame.maxY == top)
+        #expect(panel.frame == listFrame)
+
+        viewModel.toggleCalendarFilter()
+        await pump(0.6)
+        #expect(viewModel.isCalendarFilterOpen)
+        #expect(panel.frame == listFrame)
+
+        viewModel.closeCalendarFilter()
+        await pump(0.6)
+        #expect(panel.frame == listFrame)
+    }
+
+    @Test func コンパクト表示で案内を出してもパネルの高さは一覧と同じ() async {
+        let listPanel = makePanel(Harness(displayMode: .compact))
+        let harness = Harness(status: .denied, displayMode: .compact)
+        _ = await harness.loadedPopover()
+        let guidePanel = makePanel(harness)
+        listPanel.place(at: anchor)
+        guidePanel.place(at: anchor)
+        await pump(0.3)
+        #expect(guidePanel.frame.size == listPanel.frame.size)
     }
 
     @Test func パネルが_keyになった通知で_開いたときの処理が動く() async {

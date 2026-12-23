@@ -1,7 +1,7 @@
 import Foundation
 import BarlunariApplication
 
-/// 「辞退した予定を表示」を `UserDefaults` に真偽値で保存する。
+/// 「辞退した予定を一覧と日の欄に表示」を `UserDefaults` に真偽値で保存する。
 public final class UserDefaultsShowDeclinedEventsStore: ShowDeclinedEventsStore {
     static let key = "showDeclinedEvents"
 

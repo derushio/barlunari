@@ -4,9 +4,9 @@ import SwiftUI
 
 /// メニューバーのパネルに置く中身。表示モードに従い、月表示かコンパクト表示を出す。
 public struct CalendarPopoverView: View {
-    public static let width: CGFloat = 300
-    /// 予定一覧の高さ。一覧は数十日分を持つので、内容に関わらず固定にする。
-    static let agendaHeight: CGFloat = 240
+    public static let width: CGFloat = 320
+    /// 予定一覧の面の高さ。詳細、表示するカレンダーの一覧、案内も同じ高さの面に出し、開閉でパネルの大きさを変えない。
+    static let agendaHeight: CGFloat = 312
 
     private let viewModel: CalendarPopoverViewModel
     private let openSettings: @MainActor () -> Void
@@ -70,86 +70,95 @@ private struct PopoverModeContent: View {
     }
 }
 
-/// コンパクト表示。幅 300pt の月のマス目と予定一覧。
+/// コンパクト表示。月のマス目と、予定一覧の面。面を持つのは予定一覧だけにして、いちばん先に目に入るようにする。
 private struct CompactPopoverView: View {
     let viewModel: CalendarPopoverViewModel
     let openSettings: @MainActor () -> Void
     let quit: @MainActor () -> Void
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Theme.Space.s) {
             PopoverHeader(viewModel: viewModel)
             MonthGridView(viewModel: viewModel)
-            Divider()
+                .padding(.bottom, Theme.Space.xxs)
             PopoverContent(viewModel: viewModel)
-            Divider()
+                .frame(height: CalendarPopoverView.agendaHeight)
+                .card()
             PopoverFooter(viewModel: viewModel, openSettings: openSettings, quit: quit)
         }
-        .padding(12)
+        .padding(.horizontal, Theme.Space.l)
+        .padding(.vertical, Theme.Space.m)
         .frame(width: CalendarPopoverView.width)
     }
 }
 
-/// 月の見出しと、表示モードの切り替え、月の移動のボタン。読む値は `monthTitle` と `isLoading`。
-private struct PopoverHeader: View {
+/// 月の見出しと、見出しのボタン。コンパクト表示と月表示で共通である。読む値は `monthTitle`。
+struct PopoverHeader: View {
     let viewModel: CalendarPopoverViewModel
 
     var body: some View {
-        HStack(spacing: 4) {
-            Text(viewModel.monthTitle).font(.headline).monospacedDigit()
-            if viewModel.isLoading {
-                ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 16, height: 16)
-            }
-            Spacer()
+        HStack(spacing: Theme.Space.xs) {
+            Text(viewModel.monthTitle).font(Theme.Text.title).monospacedDigit().fixedSize()
+                .padding(.leading, Theme.Space.s)
+            Spacer(minLength: 0)
             CalendarFilterButton(viewModel: viewModel)
-            // 幅 300pt の見出しの高さを変えないよう、小さいコントロールにする。
             DisplayModePicker(viewModel: viewModel)
-                .controlSize(.mini)
-            Button { viewModel.showPreviousMonth() } label: { Image(systemName: "chevron.left") }
-                .accessibilityLabel("前の月")
-            Button("今日") { viewModel.showToday() }
-            Button { viewModel.showNextMonth() } label: { Image(systemName: "chevron.right") }
-                .accessibilityLabel("次の月")
+            HStack(spacing: 0) {
+                Button { viewModel.showPreviousMonth() } label: { Image(systemName: "chevron.left") }
+                    .help("前の月")
+                    .accessibilityLabel("前の月")
+                Button { viewModel.showToday() } label: { Text("今日").font(Theme.Text.control).fixedSize() }
+                Button { viewModel.showNextMonth() } label: { Image(systemName: "chevron.right") }
+                    .help("次の月")
+                    .accessibilityLabel("次の月")
+            }
+            .buttonStyle(ToolbarButtonStyle())
         }
-        .buttonStyle(.borderless)
     }
 }
 
-/// 表示モードのセグメンテッドコントロール。⌘1 で月表示、⌘2 でコンパクト表示に切り替える。読む値は `displayMode`。
+/// 表示モードの切り替え。⌘1 で月表示、⌘2 でコンパクト表示に切り替える。読む値は `displayMode`。
 ///
-/// ラベルは SF Symbols のアイコンで、セグメントごとにツールチップとアクセシビリティのラベルを付ける。
-/// キーボードショートカットは、ボタンが必要なので、見えない 2 つのボタンに付ける。
+/// 選んでいる側は、面の有無とアイコンの色で示す。ウインドウの状態で色が変わらず、見出しのほかのボタンと高さがそろうよう、
+/// 標準のセグメンテッドコントロールは使わない。
 struct DisplayModePicker: View {
     let viewModel: CalendarPopoverViewModel
 
     var body: some View {
-        Picker("表示モード", selection: Binding(
-            get: { viewModel.displayMode },
-            set: { viewModel.setDisplayMode($0) }
-        )) {
-            Image(systemName: "calendar")
-                .help("月表示 (⌘1)")
-                .accessibilityLabel("月表示")
-                .tag(CalendarDisplayMode.month)
-            Image(systemName: "list.bullet")
-                .help("コンパクト表示 (⌘2)")
-                .accessibilityLabel("コンパクト表示")
-                .tag(CalendarDisplayMode.compact)
+        HStack(spacing: 0) {
+            segment(.month, systemImage: "calendar", title: "月表示", help: "月表示 (⌘1)", key: "1")
+            segment(.compact, systemImage: "list.bullet", title: "コンパクト表示", help: "コンパクト表示 (⌘2)", key: "2")
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        .background {
-            Group {
-                Button("月表示") { viewModel.setDisplayMode(.month) }
-                    .keyboardShortcut("1", modifiers: .command)
-                Button("コンパクト表示") { viewModel.setDisplayMode(.compact) }
-                    .keyboardShortcut("2", modifiers: .command)
-            }
-            .opacity(0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        .padding(Theme.Space.xxs)
+        .background(Theme.Fill.control, in: RoundedRectangle(cornerRadius: Theme.Radius.control + Theme.Space.xxs, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("表示モード")
+    }
+
+    private func segment(_ mode: CalendarDisplayMode, systemImage: String, title: String, help: String, key: KeyEquivalent) -> some View {
+        let isSelected = viewModel.displayMode == mode
+        return Button { viewModel.setDisplayMode(mode) } label: {
+            Image(systemName: systemImage)
+                .font(Theme.Icon.row)
+                .foregroundStyle(isSelected ? Theme.Ink.primary : Theme.Ink.secondary)
+                .frame(width: Theme.Size.control, height: Theme.Size.control - 2 * Theme.Space.xxs)
         }
+        .buttonStyle(SegmentButtonStyle(isSelected: isSelected))
+        .keyboardShortcut(key, modifiers: .command)
+        .help(help)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// 切り替えの 1 区画。選んでいる区画に面を付ける。
+private struct SegmentButtonStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .modifier(ControlSurface(rest: isSelected ? Theme.Fill.thumb : Theme.Fill.clear, isPressed: configuration.isPressed))
+            .shadow(isSelected ? .thumb : .none)
     }
 }
 
@@ -160,12 +169,15 @@ private struct PopoverContent: View {
     var body: some View {
         switch viewModel.phase {
         case .guide(let guide):
-            standalone(guide.message, actions: {
+            standalone(guide.message) {
                 Button(guide.buttonTitle) { Task { await viewModel.perform(guide) } }
+                    .buttonStyle(ActionButtonStyle(isProminent: true, height: Theme.Size.action))
                     .disabled(viewModel.isRequestingAccess)
-            })
+            }
         case .failed(let text):
-            standalone(text, actions: { Button("再試行") { viewModel.reload() } })
+            standalone(text) {
+                Button("再試行") { viewModel.reload() }.buttonStyle(ActionButtonStyle(height: Theme.Size.action))
+            }
         case .idle, .loading, .loaded:
             // 予定一覧の View の位置を保つため、案内とエラー以外は、表示するカレンダーの一覧も `AgendaOrDetail` の中で入れ替える。
             AgendaOrDetail(viewModel: viewModel)
@@ -176,22 +188,10 @@ private struct PopoverContent: View {
     @ViewBuilder
     private func standalone<Actions: View>(_ text: String, @ViewBuilder actions: () -> Actions) -> some View {
         if viewModel.isCalendarFilterOpen {
-            CalendarFilterView(viewModel: viewModel).frame(height: CalendarPopoverView.agendaHeight)
+            CalendarFilterView(viewModel: viewModel).padding(Theme.Space.l)
         } else {
-            message(text, actions: actions)
+            StatusMessage(text: text, actions: actions).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private func message<Actions: View>(_ text: String, @ViewBuilder actions: () -> Actions) -> some View {
-        VStack(spacing: 8) {
-            Text(text)
-                .font(.callout)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack { actions() }
-        }
-        .frame(maxWidth: .infinity, minHeight: 80)
     }
 }
 
@@ -205,7 +205,7 @@ private struct PopoverContent: View {
 /// 詳細を開閉しても、スクロール位置を 1pt も動かさないための規則が 2 つある。
 /// - 一覧の View に、詳細の開閉で変わる引数、環境の値、`scrollDisabled` を渡さない。変わると `LazyVStack` が、持っている日ごとのセクションをすべて測り直す
 ///   （今日の付近でも約 3,600 日分で、デバッグビルドで 0.4 秒かかる）。一覧の操作を止めるのは `allowsHitTesting(false)` だけで行う
-/// - 一覧の枠の変更（高さ、不透明度）に、詳細の出入りのアニメーションを付けない。付けると、アニメーションの間、一覧の高さの見積もりが揺れて、
+/// - 一覧の不透明度の変更に、詳細の出入りのアニメーションを付けない。付けると、アニメーションの間、一覧の高さの見積もりが揺れて、
 ///   戻ったときのスクロール位置が 1〜2pt ずれる。詳細の出入りの移動は詳細の View だけに付く
 private struct AgendaOrDetail: View {
     let viewModel: CalendarPopoverViewModel
@@ -216,29 +216,26 @@ private struct AgendaOrDetail: View {
         let detail = viewModel.eventDetail
         let isFilterOpen = viewModel.isCalendarFilterOpen
         let isCovered = detail != nil || isFilterOpen
-        return ZStack(alignment: .top) {
+        ZStack(alignment: .top) {
             agenda
-                // 高さを 0 にして、詳細の高さで領域の大きさが決まるようにする。一覧自身は固定の高さを持つので、表示領域は変わらない。
-                .frame(height: isCovered ? 0 : nil, alignment: .top)
                 .opacity(isCovered ? 0 : 1)
                 .allowsHitTesting(!isCovered)
                 .accessibilityHidden(isCovered)
                 .transaction(value: isCovered) { $0.animation = nil }
             if let detail {
-                EventDetailView(detail: detail, onBack: viewModel.closeDetail, actions: .init(viewModel))
-                    .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                // 次の予定と進行中は時刻で変わるので、1 分ごとに読み直す。
+                TimelineView(.everyMinute) { _ in
+                    EventDetailView(detail: viewModel.eventDetail ?? detail, onBack: viewModel.closeDetail, actions: .init(viewModel))
+                }
+                .transition(Theme.Motion.disclosureTransition(reduceMotion: reduceMotion))
             } else if isFilterOpen {
-                // 表示するカレンダーの一覧は、予定一覧と同じ高さに固定する（開閉でパネルの高さを揺らさない）。
                 CalendarFilterView(viewModel: viewModel)
-                    .frame(height: CalendarPopoverView.agendaHeight)
-                    .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                    .padding(Theme.Space.l)
+                    .transition(Theme.Motion.disclosureTransition(reduceMotion: reduceMotion))
             }
         }
         .clipped()
-        .animation(
-            reduceMotion ? .easeInOut(duration: 0.15) : .snappy(duration: 0.25),
-            value: isCovered
-        )
+        .animation(Theme.Motion.disclosure(reduceMotion: reduceMotion), value: isCovered)
         // リンクと「参加」ボタンは ViewModel 経由で URLOpener から開く。
         .environment(\.openURL, OpenURLAction { url in
             viewModel.open(url)
@@ -249,57 +246,42 @@ private struct AgendaOrDetail: View {
     @ViewBuilder
     private var agenda: some View {
         if viewModel.isAwaitingFirstLoad {
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 80)
+            LoadingIndicator().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             AgendaScrollView(viewModel: viewModel)
-                .frame(height: CalendarPopoverView.agendaHeight)
         }
     }
 }
 
-/// 最終更新の時刻と、再読み込み、設定、終了のボタン。読む値は `lastUpdatedText`。
+/// 最終更新の時刻と、再読み込み、設定、終了のボタン。読み込み中は、再読み込みのアイコンの代わりに進行中の表示を出す。
+/// 読む値は `lastUpdatedText` と `isLoading`。
 struct PopoverFooter: View {
     let viewModel: CalendarPopoverViewModel
     let openSettings: @MainActor () -> Void
     let quit: @MainActor () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Theme.Space.xxs) {
             Text(viewModel.lastUpdatedText ?? " ")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Spacer()
-            HStack(spacing: 2) {
-                Button { viewModel.refresh() } label: { FooterIcon(systemName: "arrow.clockwise") }
-                    .help("再読み込み")
-                    .accessibilityLabel("再読み込み")
-                Button { openSettings() } label: { FooterIcon(systemName: "gearshape") }
-                    .help("設定")
-                    .accessibilityLabel("設定")
+                .font(Theme.Text.meta)
+                .monospacedDigit()
+                .foregroundStyle(Theme.Ink.secondary)
+                .padding(.leading, Theme.Space.s)
+            Spacer(minLength: 0)
+            Button { viewModel.refresh() } label: {
+                Image(systemName: "arrow.clockwise")
+                    .opacity(viewModel.isLoading ? 0 : 1)
+                    .overlay { if viewModel.isLoading { LoadingIndicator() } }
             }
-            // 取り消せない終了を、ほかのボタンの押し間違いで押さないよう、区切り線で離す。
-            Divider()
-                .frame(height: 14)
-                .padding(.horizontal, 6)
-            Button { quit() } label: {
-                Text("終了")
-                    .padding(.horizontal, 6)
-                    .frame(height: 24)
-                    .contentShape(Rectangle())
-            }
+                .help("再読み込み")
+                .accessibilityLabel("再読み込み")
+            Button { openSettings() } label: { Image(systemName: "gearshape") }
+                .help("設定")
+                .accessibilityLabel("設定")
+            // 取り消せない終了を、ほかのボタンの押し間違いで押さないよう離す。
+            Button { quit() } label: { Text("終了").font(Theme.Text.control) }
+                .padding(.leading, Theme.Space.l)
         }
-        .buttonStyle(.borderless)
-    }
-}
-
-/// 下部のアイコンのボタンの中身。アイコンより広い範囲で押せるよう、枠の全体を押せる範囲にする。
-/// 高さは月表示の下部の高さ `MonthPopoverSizing.footerHeight` に収める。
-private struct FooterIcon: View {
-    let systemName: String
-
-    var body: some View {
-        Image(systemName: systemName)
-            .frame(width: 26, height: 24)
-            .contentShape(Rectangle())
+        .buttonStyle(ToolbarButtonStyle())
     }
 }
