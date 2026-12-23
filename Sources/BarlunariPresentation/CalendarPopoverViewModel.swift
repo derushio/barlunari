@@ -425,6 +425,13 @@ public final class CalendarPopoverViewModel {
     /// 月表示の日の欄に出す、選択日の 1 日のスケジュール。選択日、その日の予定、読み込みの状態だけを読み、表示月は読まない。
     public var selectedDaySchedule: DayScheduleState { daySchedule(for: selectedDay) }
 
+    /// 月表示の日の欄の見出し。例は `10月24日(土)` と「今日」。
+    public var selectedDayHeader: (title: String, relativeLabel: String?) {
+        _ = clockRevision
+        let tomorrow = today.adding(days: 1, calendar: dateProvider.calendar)
+        return (currentFormatter.dayHeader(selectedDay), selectedDay == today ? "今日" : selectedDay == tomorrow ? "明日" : nil)
+    }
+
     /// 日の欄に出す、`day` の 1 日のスケジュール。
     ///
     /// 時刻付きの予定は、その日の範囲（0 時と 24 時で切る）の分で表し、重なりの配置は `DayTimelineLayout` が決める。
@@ -434,6 +441,7 @@ public final class CalendarPopoverViewModel {
         let calendar = dateProvider.calendar
         let today = self.today
         let now = dateProvider.now
+        let nextStart = nextEventStart(shownOn: day, now: now)
         let events = eventsByDay[day] ?? []
         let dayStart = day.startDate(in: calendar)
         let dayEnd = day.adding(days: 1, calendar: calendar).startDate(in: calendar)
@@ -453,7 +461,8 @@ public final class CalendarPopoverViewModel {
                 calendarName: snapshot.calendar(for: event.calendarIdentity)?.name,
                 isPast: event.schedule.hasEnded(on: day, at: now, calendar: calendar),
                 attendance: ListedAttendance(event),
-                countdownMark: CountdownMark(event, policy: countdownPolicy)
+                countdownMark: CountdownMark(event, policy: countdownPolicy),
+                emphasis: emphasis(of: event, on: day, now: now, nextStart: nextStart)
             )
         }
 
@@ -524,11 +533,13 @@ public final class CalendarPopoverViewModel {
         let today = self.today
         let tomorrow = today.adding(days: 1, calendar: calendar)
         let now = dateProvider.now
+        let nextStart = nextEventStart(shownOn: day, now: now)
         return AgendaSectionState(
             day: day,
             title: currentFormatter.dayHeader(day),
             relativeLabel: day == today ? "今日" : day == tomorrow ? "明日" : nil,
-            rows: (eventsByDay[day] ?? []).map { row(for: $0, on: day, now: now) },
+            rows: (eventsByDay[day] ?? []).map { row(for: $0, on: day, now: now, nextStart: nextStart) },
+            changesWithTime: day == today || day == tomorrow,
             isLoaded: loadedRange?.contains(day) ?? false
         )
     }
@@ -1195,7 +1206,7 @@ public final class CalendarPopoverViewModel {
         }
     }
 
-    private func row(for event: CalendarEvent, on day: CalendarDay, now: Date) -> AgendaRowState {
+    private func row(for event: CalendarEvent, on day: CalendarDay, now: Date, nextStart: Date?) -> AgendaRowState {
         let calendar = dateProvider.calendar
         return AgendaRowState(
             id: event.id,
@@ -1206,8 +1217,27 @@ public final class CalendarPopoverViewModel {
             isPast: event.schedule.hasEnded(on: day, at: now, calendar: calendar),
             hasMeetingURL: event.meetingURL != nil,
             attendance: ListedAttendance(event),
-            countdownMark: CountdownMark(event, policy: countdownPolicy)
+            countdownMark: CountdownMark(event, policy: countdownPolicy),
+            emphasis: emphasis(of: event, on: day, now: now, nextStart: nextStart)
         )
+    }
+
+    /// 次の予定の開始の時刻。メニューバーの残り時間と同じ判定（`NextEventCountdown`）で求める。
+    /// 残りが 24 時間未満の予定だけが対象なので、`day` が今日か明日でなければ求めずに `nil` を返す。
+    private func nextEventStart(shownOn day: CalendarDay, now: Date) -> Date? {
+        let calendar = dateProvider.calendar
+        let tomorrow = today.adding(days: 1, calendar: calendar)
+        guard day == today || day == tomorrow else { return nil }
+        let events = (eventsByDay[today] ?? []) + (eventsByDay[tomorrow] ?? [])
+        return NextEventCountdown.next(in: events, policy: countdownPolicy, at: now, calendar: calendar)?.start
+    }
+
+    /// `day` の一覧で、次の予定か進行中として目立たせるか。日をまたぐ予定は、次の予定なら始まる日、進行中なら今日にだけ付ける。
+    private func emphasis(of event: CalendarEvent, on day: CalendarDay, now: Date, nextStart: Date?) -> EventEmphasis {
+        guard case .timed(let interval) = event.schedule, event.attendance != .declined, countdownPolicy.isTarget(event) else { return .none }
+        if interval.start == nextStart, day == CalendarDay(date: interval.start, calendar: dateProvider.calendar) { return .next }
+        if day == today, interval.start <= now, now < interval.end { return .ongoing }
+        return .none
     }
 
     private func detail(for event: CalendarEvent) -> EventDetailState {
