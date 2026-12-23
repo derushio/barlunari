@@ -762,6 +762,18 @@ func runSnapshots(outputDirectory: URL) async throws {
         try await renderBoth(popoverView(fixture), named: "month-ongoing-entire-day")
     }
 
+    // 詳細のタイトルが長い予定。月表示では 4 行で切り、下の内容を押し出さない。
+    do {
+        let long = SampleData.workEvent(String(repeating: "全社会議に向けた事前資料の読み合わせと論点整理、", count: 20), on: SampleData.today, hour: 15)
+        for (mode, name) in [(CalendarDisplayMode.compact, "popover"), (.month, "month")] {
+            let fixture = Fixture(events: [long], displayMode: mode)
+            fixture.popover.reload()
+            await fixture.popover.waitForLoad()
+            fixture.popover.showDetail(of: long.id)
+            try await renderBoth(popoverView(fixture), named: "\(name)-detail-long-title")
+        }
+    }
+
     // コンパクト表示の最初の読み込み中。
     do {
         let fixture = Fixture()

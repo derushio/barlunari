@@ -7,7 +7,7 @@ import SwiftUI
 enum Theme {
     // MARK: 文字
 
-    /// 文字の大きさと太さ。10pt より小さくしない。
+    /// 文字の大きさと太さ。10pt より小さくしない。1 行の高さに満たない時間軸のブロックだけは、`DayBlockTextPlan` が高さに合わせて小さくする。
     enum Text {
         /// 月の見出し、予定の詳細のタイトル。
         static let title = Font.system(size: 15, weight: .semibold)

@@ -117,6 +117,9 @@ struct EventDetailView: View {
                 Text(detail.title)
                     .font(Theme.Text.title)
                     .strikethrough(detail.isDeclined)
+                    // スクロールの外に固定するときは、長いタイトルが下の内容を押し出さない行数で切り、全文はツールチップで出す。
+                    .lineLimit(showsCloseButton ? 4 : nil)
+                    .help(showsCloseButton ? detail.title : "")
                 Text(detail.dateText)
                     .font(Theme.Text.body)
                     .monospacedDigit()
