@@ -40,7 +40,7 @@ import Testing
         let all = CalendarPalette.all
         #expect(Set(all.map(\.name)).count == all.count)
         for isDark in [false, true] {
-            #expect(Set(all.map { $0.roles(isDark: isDark).fill }).count == all.count)
+            #expect(Set(all.map { $0.roles(isDark: isDark).selectedTint }).count == all.count)
             #expect(Set(all.map { $0.roles(isDark: isDark).accent }).count == all.count)
             #expect(Set(all.map { $0.roles(isDark: isDark).tint }).count == all.count)
         }
@@ -48,11 +48,6 @@ import Testing
     }
 
     // MARK: コントラスト比
-
-    @Test(arguments: cases) func 塗りの上の文字は四・五対一以上(_ c: Case) {
-        #expect(Contrast.ratio(c.roles.onFill, c.roles.fill) >= 4.5)
-        #expect([0xFFFFFF, 0x141414].contains(c.roles.onFill))
-    }
 
     @Test(arguments: cases) func 薄い背景の上の標準の文字は四・五対一以上(_ c: Case) {
         #expect(Contrast.ratio(c.text, c.roles.tint) >= 4.5)
@@ -72,29 +67,38 @@ import Testing
         }
     }
 
-    @Test(arguments: cases) func 過去の予定の帯の文字は不透明度をかけても塗りに対して三対一以上で標準の文字も読める(_ c: Case) {
-        for background in c.backgrounds {
-            let fill = Contrast.blend(c.roles.fill, over: background, opacity: CalendarPalette.pastOpacity)
-            let onFill = Contrast.blend(c.roles.onFill, over: background, opacity: CalendarPalette.pastOpacity)
-            #expect(Contrast.ratio(onFill, fill) >= 3)
-            let text = Contrast.blend(c.text, over: background, opacity: CalendarPalette.pastOpacity)
-            #expect(Contrast.ratio(text, Contrast.rgb(background)) >= 3)
+    // MARK: 終日の帯と予定のブロックの文字
+
+    /// これからの終日の帯は `selectedTint`、未回答の帯は `tint` を塗りつぶし、標準の文字色で描く。
+    /// 日の欄の次の予定・進行中の予定・詳細を開いている予定も同じ組み合わせで、時刻と出欠の語は補助の文字色で描く。
+    @MainActor
+    @Test(arguments: cases) func 塗った帯の上の標準の文字と補助の文字は四・五対一以上(_ c: Case) {
+        for tint in [c.roles.tint, c.roles.selectedTint] {
+            let background = Contrast.rgb(tint)
+            for ink in [Theme.Ink.primary, Theme.Ink.secondary] {
+                let text = Surface.over(ink, on: background, isDark: c.isDark)
+                #expect(Contrast.ratio(text, background) >= 4.5, "\(c.testDescription) \(String(tint, radix: 16))")
+            }
         }
     }
 
-    /// 過去の予定の文字は `pastTextOpacity` で薄くする。
-    @Test(arguments: cases) func 過去の予定の文字は薄くしても背景に対して四・五対一以上(_ c: Case) {
-        let opacity = CalendarPalette.pastTextOpacity
-        #expect(opacity < CalendarPalette.pastOpacity)
-        for window in c.backgrounds {
-            // 月表示の時刻付きの予定と予定一覧の行は、ウインドウの背景の上に直接描く。
-            let onWindow = Contrast.blend(c.text, over: window, opacity: opacity)
-            #expect(Contrast.ratio(onWindow, Contrast.rgb(window)) >= 4.5)
-            // 日の欄のブロックと終日の行は、薄くした薄い背景の上に、薄くした文字を重ねる。
-            for tint in [c.roles.tint, c.roles.selectedTint] {
-                let background = rgbHex(Contrast.blend(tint, over: window, opacity: opacity))
-                let text = Contrast.blend(c.text, over: background, opacity: opacity)
-                #expect(Contrast.ratio(text, Contrast.rgb(background)) >= 4.5, "\(c.testDescription) \(String(tint, radix: 16))")
+    /// 終わった予定と辞退した予定は、`pastTintOpacity` の薄い背景を面に重ね、補助の文字色で描く。
+    /// 面の下には、表示月の外の覆いか、選択日の面が重なることがある。
+    @MainActor
+    @Test(arguments: cases) func 終わった帯の文字は薄い背景の上で四・五対一以上(_ c: Case) {
+        #expect(CalendarPalette.pastTintOpacity == 0.5)
+        for card in Surface.cards(isDark: c.isDark) {
+            let surfaces = [
+                card,
+                Surface.over(Theme.Fill.veil, on: card, isDark: c.isDark),
+                Surface.over(Theme.Fill.selection, on: card, isDark: c.isDark),
+            ]
+            for surface in surfaces {
+                for tint in [c.roles.tint, c.roles.selectedTint] {
+                    let background = Contrast.blend(Contrast.rgb(tint), over: surface, opacity: CalendarPalette.pastTintOpacity)
+                    let text = Surface.over(Theme.Ink.secondary, on: background, isDark: c.isDark)
+                    #expect(Contrast.ratio(text, background) >= 4.5, "\(c.testDescription) \(String(tint, radix: 16))")
+                }
             }
         }
     }
@@ -175,10 +179,6 @@ import Testing
 }
 
 /// WCAG 2.2 の相対輝度とコントラスト比。
-func rgbHex(_ color: Contrast.RGB) -> UInt32 {
-    UInt32(color.r.rounded()) << 16 | UInt32(color.g.rounded()) << 8 | UInt32(color.b.rounded())
-}
-
 enum Contrast {
     typealias RGB = (r: Double, g: Double, b: Double)
 
@@ -203,7 +203,10 @@ enum Contrast {
 
     /// `color` を、不透明度 `opacity` で `background` の上に重ねた色。
     static func blend(_ color: UInt32, over background: UInt32, opacity: Double) -> RGB {
-        let (f, b) = (rgb(color), rgb(background))
+        blend(rgb(color), over: rgb(background), opacity: opacity)
+    }
+
+    static func blend(_ f: RGB, over b: RGB, opacity: Double) -> RGB {
         return (opacity * f.r + (1 - opacity) * b.r, opacity * f.g + (1 - opacity) * b.g, opacity * f.b + (1 - opacity) * b.b)
     }
 }

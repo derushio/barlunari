@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 
 @testable import BarlunariPresentation
@@ -90,13 +91,19 @@ import Testing
         #expect(DayScheduleScroll.targetMinute(currentMinute: nil, firstTimedStartMinute: 30) == 0)
     }
 
+    @Test func 時間軸の上下の余白は12() {
+        #expect(DayTimelineMetrics.verticalInset == 12)
+        let expected: CGFloat = DayTimelineMetrics.totalHeight + 24
+        #expect(DayTimelineMetrics.contentHeight == expected)
+    }
+
     @Test func 末尾まで届く位置なら目標の30分ごとの位置() {
         #expect(DayTimelineMetrics.reachableSlot(for: 9 * 60, viewportHeight: 600) == 18)
     }
 
     @Test func 末尾で止まる位置なら届く一番遅い30分ごとの位置() {
-        // 内容 1168pt、枠 1000pt なら、届くのは 168pt まで。30 分 24pt なので 7 番目の 3:30。
-        #expect(DayTimelineMetrics.contentHeight == 1168)
+        // 内容 1176pt、枠 1000pt なら、届くのは 176pt まで。30 分 24pt なので 7 番目の 3:30。
+        #expect(DayTimelineMetrics.contentHeight == 1176)
         #expect(DayTimelineMetrics.reachableSlot(for: 8 * 60, viewportHeight: 1000) == 7)
     }
 

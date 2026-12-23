@@ -60,6 +60,7 @@ struct WeekScrollView<Row: View, Shade: View, Upper: View>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.displayScale) private var displayScale
     @State private var position: ScrollPosition
     /// スクロールの状態。変わるたびに View を更新しないよう、`@Observable` にしない。
@@ -157,6 +158,7 @@ struct WeekScrollView<Row: View, Shade: View, Upper: View>: View {
         }
         .onChange(of: rowHeight) { updatePreparationPlace() }
         .onChange(of: colorScheme) { updatePreparationPlace(); warmup.requestPreparation() }
+        .onChange(of: contrast) { updatePreparationPlace(); warmup.requestPreparation() }
         .onChange(of: displayScale) { updatePreparationPlace(); warmup.requestPreparation() }
         .onChange(of: viewModel.gridScrollRequest) { _, request in
             guard let request else { return }
@@ -177,7 +179,7 @@ struct WeekScrollView<Row: View, Shade: View, Upper: View>: View {
     /// 先に用意する週の中心と行の大きさを、先描きの仕組みへ伝える。
     private func updatePreparationPlace() {
         guard preparesMonthEvents else { return }
-        warmup.preparationPlace = (firstVisibleWeek, CGSize(width: width, height: rowHeight), colorScheme, displayScale)
+        warmup.preparationPlace = (firstVisibleWeek, CGSize(width: width, height: rowHeight), colorScheme, contrast, displayScale)
     }
 
     /// 移動先に着くまで、少し待ってはスクロールし直す。利用者のスクロールの余韻の最中に求めたスクロールは、動かずに止まる。
@@ -215,7 +217,7 @@ struct WeekScrollView<Row: View, Shade: View, Upper: View>: View {
         if reduceMotion {
             position.scrollTo(y: target)
         } else {
-            withAnimation(.snappy(duration: 0.3)) { position.scrollTo(y: target) }
+            withAnimation(Theme.Motion.gridScroll) { position.scrollTo(y: target) }
         }
     }
 

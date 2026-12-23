@@ -38,6 +38,8 @@ struct AgendaScrollView: View {
             ScrollView {
                 AgendaListView(viewModel: viewModel, dayCount: viewModel.agendaDayCount, geometry: geometry)
             }
+            // 一覧は数千日分あり、つまみの位置と大きさから場所が分からない。いまの日は、月のマス目の選択日が示す。
+            .scrollIndicators(.never)
             .onScrollGeometryChange(for: CGFloat.self) { scrollGeometry in
                 scrollGeometry.contentOffset.y + scrollGeometry.contentInsets.top
             } action: { _, offset in

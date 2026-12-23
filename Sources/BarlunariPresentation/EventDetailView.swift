@@ -17,82 +17,121 @@ struct EventDetailActions {
     init() {}
 }
 
-/// 予定一覧の領域と入れ替えて出す、予定の詳細。
+/// 予定の詳細。予定一覧か日の欄と入れ替えて出すか、月表示の詳細の列に出す。内容が領域より長ければスクロールする。
 ///
+/// 上から、タイトルと日時、会議への参加、出欠の回答、場所などの情報、参加者、メモ、残り時間の設定の順に並べる。
+/// アクセント色で塗るのは「参加」だけにする。
 /// リンクと「参加」ボタンは環境の `openURL` で開く。`CalendarPopoverView` が `openURL` を ViewModel に向ける。
 struct EventDetailView: View {
-    /// 詳細の高さの上限。これを超えたらスクロールする。一覧に戻るボタンは含まない。
-    static let maxHeight: CGFloat = 300
-
     let detail: EventDetailState
-    @Environment(\.colorScheme) private var colorScheme
     let onBack: () -> Void
     var actions = EventDetailActions()
-    /// 内容の高さの上限。コンパクト表示は既定の `maxHeight`、月表示の右側のパネルは、パネルの高さに合わせて渡す。
-    var contentMaxHeight: CGFloat = Self.maxHeight
     /// 戻るボタンの文。コンパクト表示は予定一覧へ、月表示は元の画面へ戻る。
     var backTitle = "予定一覧"
     var backAccessibilityLabel = "予定一覧に戻る"
     /// 戻るボタンの代わりに、右上に閉じるボタン（xmark）を出す。月表示の詳細の列で使い、`backAccessibilityLabel` がボタンのラベルになる。
     var showsCloseButton = false
+    /// 面の縁と内容の間の余白。
+    var inset: CGFloat = Theme.Space.l
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
-    @State private var contentHeight: CGFloat = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if showsCloseButton {
-                HStack {
-                    Spacer()
-                    Button(action: onBack) { Image(systemName: "xmark") }
-                        .buttonStyle(.borderless)
-                        .help("閉じる")
-                        .keyboardShortcut(.cancelAction)
-                        .accessibilityLabel(backAccessibilityLabel)
-                }
-            } else {
+        VStack(alignment: .leading, spacing: 0) {
+            if !showsCloseButton {
                 Button(action: onBack) {
-                    Label(backTitle, systemImage: "chevron.left").font(.callout)
+                    HStack(spacing: Theme.Space.xs) {
+                        Image(systemName: "chevron.left")
+                        Text(backTitle).font(Theme.Text.control)
+                    }
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(ToolbarButtonStyle())
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel(backAccessibilityLabel)
+                // ボタンの内側の余白の分だけ左へ出し、文字の左端を内容とそろえる。
+                .padding(.leading, inset - Theme.Space.s)
+                .padding(.vertical, Theme.Space.s)
             }
-
+            // スクロールバーが内容に重ならず、内容が面の下端まで見えるよう、余白はスクロールする内容の側に付ける。
             ScrollView {
-                content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                content.padding([.horizontal, .bottom], inset).padding(.top, showsCloseButton ? inset : Theme.Space.xxs)
             }
-            .frame(height: min(max(contentHeight, 1), contentMaxHeight))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .topTrailing) {
+            if showsCloseButton {
+                CloseButton(accessibilityLabel: backAccessibilityLabel, action: onBack)
+                    .keyboardShortcut(.cancelAction)
+                    .padding([.top, .trailing], inset - Theme.Space.xs)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onExitCommand(perform: onBack)
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 8) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(detail.color.paletteRoles(colorScheme).fillColor)
-                    .frame(width: 3)
-                    .accessibilityHidden(true)
-                Text(detail.title)
-                    .font(.headline)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: Theme.Space.l) {
+            heading
+            if let meetingURL = detail.meetingURL {
+                Button { openURL(meetingURL) } label: {
+                    Label("参加", systemImage: "video.fill")
+                }
+                .buttonStyle(ActionButtonStyle(isProminent: true, height: Theme.Size.action, fillsWidth: true))
             }
-            .fixedSize(horizontal: false, vertical: true)
+            if let rsvp = detail.rsvp { rsvpSection(rsvp) }
+            if hasInformation { information }
+            if !detail.participants.isEmpty { participants }
+            if let notes = detail.notes {
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    sectionTitle("メモ")
+                    Text(notes)
+                        .font(Theme.Text.body)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            Rectangle().fill(Theme.Fill.grid).frame(height: Theme.Line.hairline)
+            countdownSection
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-            infoRow("clock") { Text(detail.dateText).textSelection(.enabled) }
-            if let calendarText = detail.calendarText {
-                infoRow("calendar") { Text(calendarText).textSelection(.enabled) }
+    /// タイトルと日時。閉じるボタンがあるときは、その分だけ右を空ける。
+    private var heading: some View {
+        HStack(alignment: .top, spacing: Theme.Space.m) {
+            RoundedRectangle(cornerRadius: Theme.Radius.bar)
+                .fill(detail.color.paletteRoles(colorScheme).accentColor)
+                .frame(width: Theme.Line.bar)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                Text(detail.title)
+                    .font(Theme.Text.title)
+                    .strikethrough(detail.isDeclined)
+                Text(detail.dateText)
+                    .font(Theme.Text.body)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.Ink.secondary)
             }
-            countdownRow
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.trailing, showsCloseButton ? Theme.Size.control : 0)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var hasInformation: Bool {
+        detail.location != nil || detail.calendarText != nil || detail.detailURL != nil || (detail.rsvp == nil && detail.attendanceText != nil)
+    }
+
+    private var information: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
             if let location = detail.location {
                 infoRow("mappin.and.ellipse") { Text(location).textSelection(.enabled) }
             }
-            if let rsvp = detail.rsvp {
-                rsvpRow(rsvp)
-            } else if let attendanceText = detail.attendanceText {
+            if let calendarText = detail.calendarText {
+                infoRow("calendar") { Text(calendarText).textSelection(.enabled) }
+            }
+            if detail.rsvp == nil, let attendanceText = detail.attendanceText {
                 infoRow("person.crop.circle.badge.checkmark") { Text("出欠: \(attendanceText)") }
             }
             if let detailURL = detail.detailURL {
@@ -105,108 +144,76 @@ struct EventDetailView: View {
                     }
                 }
             }
-            if let meetingURL = detail.meetingURL {
-                Button { openURL(meetingURL) } label: {
-                    Label("参加", systemImage: "video")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-            }
-            if !detail.participants.isEmpty { participants }
-            if let notes = detail.notes {
-                VStack(alignment: .leading, spacing: 4) {
-                    sectionTitle("メモ")
-                    Text(notes)
-                        .font(.callout)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// 残り時間の対象のチェックボックスの行。アイコンは出さず、四角をほかの行のアイコンの列（幅 `iconColumnWidth`）の中心に置き、
-    /// タイトルをほかの行の文字と同じ x から始める。四角とタイトルは 1 つの `Toggle` で、タイトルを押しても切り替わる。
-    private var countdownRow: some View {
-        VStack(alignment: .leading, spacing: 4) {
+    /// メニューバーの残り時間に含めるかのチェックボックス。選択の結果がチェックの状態だけで分からない予定では、理由を下に出す。
+    /// 終日の予定は常に含めないので、チェックボックスを出さずに理由だけを出す。
+    private var countdownSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
             if detail.canBeCountdownTarget {
                 Toggle(isOn: Binding(get: { detail.includedInCountdown }, set: { actions.setIncludedInCountdown($0) })) {
-                    Text("メニューバーの残り時間に含める")
-                        .font(.callout)
-                        .padding(.leading, Self.countdownTitleLeadingPadding)
+                    Text("メニューバーの残り時間に含める").font(Theme.Text.body)
                 }
                 .toggleStyle(.checkbox)
-                // チェックボックスの部品は文字 1 行より下に高い。その分を打ち消し、行の間隔をほかの行と同じにする。
-                .padding(.bottom, -Self.checkboxExtraHeight)
+                if detail.isDeclined { countdownNote("辞退した予定は残り時間に含めません") }
+                if detail.isCalendarExcludedFromCountdown {
+                    // チェックがオンの予定は、カレンダーの設定よりタイトルごとの選択が優先されて数えている。
+                    countdownNote(
+                        detail.includedInCountdown
+                            ? "このカレンダーは含めない設定ですが、このタイトルは含めます"
+                            : "このカレンダーは残り時間に含めない設定です"
+                    )
+                }
             } else {
-                // 操作できないチェックボックスは出さず、含めない理由を文で示す。辞退とカレンダーの説明はチェックボックスの状態を補う文なので、ここでは出さない。
-                Text("終日の予定は残り時間に含めません")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, Self.iconColumnWidth + Self.iconTextSpacing)
-            }
-            if detail.canBeCountdownTarget && detail.isDeclined {
-                Text("辞退した予定は残り時間に含めません")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, Self.iconColumnWidth + Self.iconTextSpacing)
-            }
-            if detail.canBeCountdownTarget && detail.isCalendarExcludedFromCountdown {
-                // チェックがオンの予定は、カレンダーの設定よりタイトルごとの選択が優先されて数えている。文がチェックの状態と食い違って読めないよう、状態ごとに出し分ける。
-                Text(
-                    detail.includedInCountdown
-                        ? "このカレンダーは設定の「残り時間」タブで含めない設定ですが、このタイトルの予定は含めています。"
-                        : "このカレンダーは設定の「残り時間」タブで含めない設定です。チェックすると、このタイトルの予定を含めます。"
-                )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, Self.iconColumnWidth + Self.iconTextSpacing)
+                countdownNote("終日の予定は残り時間に含めません")
             }
         }
     }
 
-    /// 情報の行のアイコンの列の幅と、アイコンと文字の間隔。
-    private static let iconColumnWidth: CGFloat = 16
-    private static let iconTextSpacing: CGFloat = 6
-    /// チェックボックスの四角の右からタイトルまでの標準の間隔を補い、タイトルを文字の列に揃える。
-    private static let countdownTitleLeadingPadding: CGFloat = 2
-    /// チェックボックスの部品の高さが、ほかの行の文字 1 行の高さを下に超える量。
-    private static let checkboxExtraHeight: CGFloat = 2.5
+    private func countdownNote(_ text: String) -> some View {
+        Text(text)
+            .font(Theme.Text.meta)
+            .foregroundStyle(Theme.Ink.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
 
-    /// 出欠の回答欄。現在の出欠のボタンは塗りの記号と濃い背景で出し、色が見えなくても区別できるようにする。
-    private func rsvpRow(_ rsvp: EventRSVPState) -> some View {
-        infoRow("person.crop.circle.badge.checkmark") {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(rsvp.current == .needsAction ? "出欠（未回答）" : "出欠")
-                HStack(spacing: 6) {
-                    ForEach(AttendanceResponse.allCases, id: \.self) { response in
-                        rsvpButton(response, isSelected: rsvp.current == response.attendance)
-                    }
-                    if rsvp.isResponding { ProgressView().controlSize(.small) }
+    /// 出欠の回答欄。現在の出欠のボタンは、塗りの記号、枠、太い文字で区別し、色が見えなくても分かるようにする。
+    private func rsvpSection(_ rsvp: EventRSVPState) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            HStack(spacing: Theme.Space.s) {
+                sectionTitle(rsvp.current == .needsAction ? "出欠（未回答）" : "出欠")
+                if rsvp.isResponding { LoadingIndicator().frame(height: 0) }
+            }
+            HStack(spacing: Theme.Space.s) {
+                ForEach(AttendanceResponse.allCases, id: \.self) { response in
+                    rsvpButton(response, isSelected: rsvp.current == response.attendance)
                 }
-                .disabled(rsvp.isResponding)
-                if let message = rsvp.errorMessage {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .accessibilityHidden(true)
-                        Text(message)
-                            .font(.caption)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Button(action: actions.openInCalendar) {
-                        Label("カレンダーで開く", systemImage: "calendar")
-                    }
-                    .controlSize(.small)
+            }
+            .disabled(rsvp.isResponding)
+            if let message = rsvp.errorMessage {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(message).fixedSize(horizontal: false, vertical: true)
                 }
+                .font(Theme.Text.meta)
+                Button(action: actions.openInCalendar) {
+                    Label("カレンダーで開く", systemImage: "calendar")
+                }
+                .buttonStyle(ActionButtonStyle())
             }
         }
     }
 
     private func rsvpButton(_ response: AttendanceResponse, isSelected: Bool) -> some View {
         Button { actions.respond(response) } label: {
-            Label(response.title, systemImage: response.symbol(isSelected: isSelected))
+            HStack(spacing: Theme.Space.xs) {
+                Image(systemName: response.symbol(isSelected: isSelected))
+                    .foregroundStyle(isSelected ? Theme.Ink.accent : Theme.Ink.secondary)
+                Text(response.title)
+            }
         }
         .buttonStyle(RSVPButtonStyle(isSelected: isSelected))
         .accessibilityLabel(response.title)
@@ -214,7 +221,7 @@ struct EventDetailView: View {
     }
 
     private var participants: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
             sectionTitle("参加者 \(detail.participants.count)人")
             ForEach(detail.participants) { participant in
                 ParticipantRowView(state: participant)
@@ -223,19 +230,18 @@ struct EventDetailView: View {
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        Text(text).font(Theme.Text.metaStrong).foregroundStyle(Theme.Ink.secondary)
     }
 
     private func infoRow<Content: View>(_ systemImage: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Self.iconTextSpacing) {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
             Image(systemName: systemImage)
-                .foregroundStyle(.secondary)
-                .frame(width: Self.iconColumnWidth)
+                .foregroundStyle(Theme.Ink.secondary)
+                .frame(width: Theme.Size.iconColumn)
                 .accessibilityHidden(true)
-            content()
-                .font(.callout)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            content().frame(maxWidth: .infinity, alignment: .leading)
         }
+        .font(Theme.Text.body)
     }
 }
 
@@ -243,24 +249,25 @@ struct ParticipantRowView: View {
     let state: ParticipantRowState
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
             Image(systemName: symbol)
+                .font(Theme.Icon.row)
                 .foregroundStyle(symbolColor)
-                .frame(width: 16)
+                .frame(width: Theme.Size.iconColumn)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 4) {
-                    Text(state.displayName).font(.callout).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: Theme.Space.xs) {
+                    Text(state.displayName).font(Theme.Text.body).lineLimit(1).truncationMode(.middle)
                     if state.isOrganizer { badge("主催者") }
                     if state.isCurrentUser { badge("自分") }
                 }
                 if let emailAddress = state.emailAddress {
-                    Text(emailAddress).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(emailAddress).font(Theme.Text.micro).foregroundStyle(Theme.Ink.secondary).lineLimit(1).truncationMode(.middle)
                 }
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: Theme.Space.xs)
             if let text = state.attendanceText {
-                Text(text).font(.caption).foregroundStyle(.secondary)
+                Text(text).font(Theme.Text.meta).foregroundStyle(Theme.Ink.secondary)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -269,9 +276,10 @@ struct ParticipantRowView: View {
 
     private func badge(_ text: String) -> some View {
         Text(text)
-            .font(.caption2)
-            .padding(.horizontal, 4)
-            .background(Capsule().fill(Color.secondary.opacity(0.2)))
+            .font(Theme.Text.micro)
+            .foregroundStyle(Theme.Ink.secondary)
+            .padding(.horizontal, Theme.Space.xs)
+            .background(Theme.Fill.control, in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
             .fixedSize()
     }
 
@@ -285,37 +293,31 @@ struct ParticipantRowView: View {
         }
     }
 
-    private var symbolColor: Color {
+    private var symbolColor: ThemeColor {
         switch state.attendance {
-        case .accepted: .green
-        case .tentative: .orange
-        case .declined: .red
-        case .needsAction, .notApplicable: .secondary
+        case .accepted: ThemeColor(.green)
+        case .tentative: ThemeColor(.orange)
+        case .declined: ThemeColor(.red)
+        case .needsAction, .notApplicable: Theme.Ink.secondary
         }
     }
 }
 
-/// 出欠の回答ボタン。選んでいるボタンは、塗りつぶした背景、太い文字、塗りの記号で区別する。
-/// ウインドウが非アクティブでも見た目が変わらないよう、標準のボタンの装飾は使わない。
+/// 出欠の回答ボタン。選んでいるボタンは、アクセント色の薄い面と枠、太い文字で区別する。「参加」より弱く見えるよう、塗りつぶさない。
 private struct RSVPButtonStyle: ButtonStyle {
     let isSelected: Bool
-    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.caption.weight(isSelected ? .bold : .regular))
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isSelected ? Color.accentColor : Color.secondary.opacity(configuration.isPressed ? 0.3 : 0.12))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color.secondary.opacity(isSelected ? 0 : 0.5), lineWidth: 1)
-            )
-            .opacity(isEnabled ? 1 : 0.6)
-            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .font(isSelected ? Theme.Text.control.weight(.semibold) : Theme.Text.control)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: Theme.Size.control)
+            .modifier(ControlSurface(rest: isSelected ? Theme.Fill.selection : Theme.Fill.control, isPressed: configuration.isPressed))
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: Theme.Line.hairline)
+                }
+            }
     }
 }

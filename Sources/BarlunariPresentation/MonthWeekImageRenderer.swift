@@ -38,6 +38,8 @@ enum MonthWeekImageRenderer {
         }
         .frame(width: rect.width, height: rect.height)
         .environment(\.colorScheme, spec.colorScheme)
+        // `colorSchemeContrast` は読み取り専用なので、値を渡せる同じ意味のキーを使う。
+        .environment(\._colorSchemeContrast, spec.contrast)
         let renderer = ImageRenderer(content: content)
         renderer.scale = spec.scale
         renderer.isOpaque = false

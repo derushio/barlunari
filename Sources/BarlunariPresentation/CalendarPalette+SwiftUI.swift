@@ -11,8 +11,6 @@ extension Color {
 }
 
 extension PaletteRoles {
-    var fillColor: Color { Color(hex: fill) }
-    var onFillColor: Color { Color(hex: onFill) }
     var tintColor: Color { Color(hex: tint) }
     var selectedTintColor: Color { Color(hex: selectedTint) }
     var accentColor: Color { Color(hex: accent) }

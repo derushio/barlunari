@@ -9,12 +9,25 @@ import Testing
         #expect(size == CGSize(width: 1862, height: 1100))
     }
 
-    @Test func 目標の幅は今のマス目の幅に日の欄と詳細の列と区切り線を足した値になる() {
+    @Test func 目標の幅は今のマス目の幅に日の欄と詳細の列と列の間隔を足した値になる() {
         let expected: CGFloat = 1120 + 381 + 361
         #expect(MonthPopoverSizing.targetSize.width == expected)
         let grid: CGFloat = 1120 - 24
         #expect(MonthPopoverSizing.gridWidth(popoverWidth: MonthPopoverSizing.targetSize.width, layout: .threeColumn) == grid)
-        #expect(MonthPopoverSizing.detailColumnWidth == 360)
+        #expect(MonthPopoverSizing.detailColumnWidth == 349)
+    }
+
+    @Test func 列の間隔を足した日の欄と詳細の列の幅() {
+        #expect(MonthPopoverSizing.columnSpacing == 12)
+        #expect(MonthPopoverSizing.dayPaneTotalWidth == 381)
+        #expect(MonthPopoverSizing.detailColumnTotalWidth == 361)
+    }
+
+    @Test func 面の高さは曜日の行と6週分の行の高さ() {
+        let height = MonthPopoverSizing.targetSize.height
+        let expected = MonthPopoverSizing.weekdayRowHeight + MonthPopoverSizing.rowHeight(popoverHeight: height) * 6
+        #expect(MonthPopoverSizing.cardHeight(popoverHeight: height) == expected)
+        #expect(expected <= MonthPopoverSizing.weekdayRowHeight + MonthPopoverSizing.gridHeight(popoverHeight: height))
     }
 
     @Test func 二列の下限の幅でもマス目が元の下限の幅を保つ() {
@@ -55,7 +68,7 @@ import Testing
         #expect(
             MonthPopoverSizing.gridWidth(popoverWidth: narrow.width, layout: .threeColumn)
                 == MonthPopoverSizing.gridWidth(popoverWidth: wide.width, layout: .threeColumn) - removed)
-        #expect(MonthPopoverSizing.dayPaneWidth == 380)
+        #expect(MonthPopoverSizing.dayPaneWidth == 369)
     }
 
     @Test func 三列の下限の直前から2列になると詳細の列の分だけ幅が減る() {

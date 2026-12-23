@@ -2,31 +2,37 @@ import BarlunariDomain
 import Synchronization
 import SwiftUI
 
-/// 月表示の日の欄。選択日の 1 日のスケジュールを出す。2 列のときは、予定の詳細と表示するカレンダーの一覧も、スケジュールと入れ替えて出す。
+/// 月表示の日の欄。日の見出しと、選択日の 1 日のスケジュールの面。2 列のときは、予定の詳細と表示するカレンダーの一覧も、面の中でスケジュールと入れ替えて出す。
 /// 読む値は、2 列のときの `eventDetail` と `isCalendarFilterOpen` だけ（3 列では何も読まない）。
 ///
 /// 3 列（`showsDetail == false`）では、詳細と一覧は詳細の列（`MonthDetailColumn`）に出すので、日の欄は常にスケジュールだけを出す。
 /// 2 列では、詳細と一覧を出している間もスケジュールを階層に残し、見えなくして操作とアクセシビリティから外す。
-/// 詳細から戻ったときに、利用者が動かした時間軸のスクロール位置を保つため。入れ替えにアニメーションは付けない。
+/// 詳細から戻ったときに、利用者が動かした時間軸のスクロール位置を保つため。
 /// リンクと「参加」ボタンは、コンパクト表示と同じく ViewModel 経由で開く。
 struct MonthDayPane: View {
     let viewModel: CalendarPopoverViewModel
     /// 詳細と一覧を、この欄でスケジュールと入れ替えて出すか。2 列のとき true。
     let showsDetail: Bool
-    /// 詳細の内容の高さの上限。
-    let contentMaxHeight: CGFloat
+    /// 面の高さ。
+    let cardHeight: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack(alignment: .top) {
-            if showsDetail {
-                coveredContent
-            } else {
-                DayScheduleView(viewModel: viewModel)
+        VStack(spacing: MonthPopoverSizing.sectionSpacing) {
+            DayPaneHeader(viewModel: viewModel)
+                .frame(height: MonthPopoverSizing.headerHeight)
+            ZStack(alignment: .top) {
+                if showsDetail {
+                    coveredContent
+                } else {
+                    DayScheduleView(viewModel: viewModel)
+                }
             }
+            .frame(maxWidth: .infinity)
+            .frame(height: cardHeight, alignment: .top)
+            .card()
         }
-        .padding(.leading, MonthPopoverSizing.dayPaneLeadingInset)
-        .padding(.trailing, MonthPopoverSizing.dayPaneTrailingInset)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .openingURLsThrough(viewModel)
     }
 
@@ -35,19 +41,43 @@ struct MonthDayPane: View {
         let detail = viewModel.eventDetail
         let isFilterOpen = viewModel.isCalendarFilterOpen
         let isCovered = detail != nil || isFilterOpen
-        DayScheduleView(viewModel: viewModel)
-            .opacity(isCovered ? 0 : 1)
-            .allowsHitTesting(!isCovered)
-            .accessibilityHidden(isCovered)
-        if let detail {
-            EventDetailView(
-                detail: detail, onBack: viewModel.closeDetail, actions: .init(viewModel), contentMaxHeight: contentMaxHeight,
-                backTitle: "スケジュール", backAccessibilityLabel: "スケジュールに戻る"
-            )
-            .frame(maxHeight: .infinity, alignment: .top)
-        } else if isFilterOpen {
-            CalendarFilterView(viewModel: viewModel)
+        ZStack(alignment: .top) {
+            DayScheduleView(viewModel: viewModel)
+                .opacity(isCovered ? 0 : 1)
+                .allowsHitTesting(!isCovered)
+                .accessibilityHidden(isCovered)
+            if let detail {
+                EventDetailView(
+                    detail: detail, onBack: viewModel.closeDetail, actions: .init(viewModel),
+                    backTitle: "スケジュール", backAccessibilityLabel: "スケジュールに戻る"
+                )
+                .transition(Theme.Motion.disclosureTransition(reduceMotion: reduceMotion))
+            } else if isFilterOpen {
+                CalendarFilterView(viewModel: viewModel)
+                    .padding(Theme.Space.l)
+                    .transition(Theme.Motion.disclosureTransition(reduceMotion: reduceMotion))
+            }
         }
+        .animation(Theme.Motion.disclosure(reduceMotion: reduceMotion), value: isCovered)
+    }
+}
+
+/// 日の欄の見出し。読む値は `selectedDayHeader`。
+private struct DayPaneHeader: View {
+    let viewModel: CalendarPopoverViewModel
+
+    var body: some View {
+        let header = viewModel.selectedDayHeader
+        HStack(spacing: Theme.Space.s) {
+            Text(header.title).font(Theme.Text.title)
+            if let label = header.relativeLabel {
+                Text(label).font(Theme.Text.heading).foregroundStyle(Theme.Ink.accent)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, Theme.Space.s)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -58,31 +88,34 @@ struct MonthDayPane: View {
 /// 詳細は閉じるボタンと Esc で閉じて、空の状態に戻る。
 struct MonthDetailColumn: View {
     let viewModel: CalendarPopoverViewModel
-    /// 詳細の内容の高さの上限。
-    let contentMaxHeight: CGFloat
 
     var body: some View {
+        let detail = viewModel.eventDetail
+        let isFilterOpen = viewModel.isCalendarFilterOpen
         ZStack(alignment: .top) {
-            if let detail = viewModel.eventDetail {
+            if let detail {
                 EventDetailView(
-                    detail: detail, onBack: viewModel.closeDetail, actions: .init(viewModel), contentMaxHeight: contentMaxHeight,
-                    backTitle: "", backAccessibilityLabel: "詳細を閉じる", showsCloseButton: true
+                    detail: detail, onBack: viewModel.closeDetail, actions: .init(viewModel),
+                    backTitle: "", backAccessibilityLabel: "詳細を閉じる", showsCloseButton: true, inset: Theme.Space.xl
                 )
-                .frame(maxHeight: .infinity, alignment: .top)
-            } else if viewModel.isCalendarFilterOpen {
+                .transition(.opacity)
+            } else if isFilterOpen {
                 CalendarFilterView(viewModel: viewModel)
+                    .padding(Theme.Space.xl)
+                    .transition(.opacity)
             } else {
-                ContentUnavailableView {
-                    Label("予定が選択されていません", systemImage: "calendar")
-                } description: {
-                    Text("スケジュールかカレンダーの予定をクリックすると、ここに詳細を表示します")
+                VStack(spacing: Theme.Space.m) {
+                    Image(systemName: "calendar").font(Theme.Icon.empty).accessibilityHidden(true)
+                    Text("予定が選択されていません").font(Theme.Text.body)
                 }
-                .frame(maxHeight: .infinity)
+                .foregroundStyle(Theme.Ink.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
             }
         }
-        .padding(.leading, MonthPopoverSizing.detailColumnLeadingInset)
-        .padding(.trailing, MonthPopoverSizing.detailColumnTrailingInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // 広い列の中で内容が端から端まで動かないよう、視差効果の設定によらずフェードにする。
+        .animation(Theme.Motion.disclosure(reduceMotion: true), value: detail != nil || isFilterOpen)
         .openingURLsThrough(viewModel)
     }
 }
@@ -102,17 +135,17 @@ enum DayTimelineMetrics {
     /// 1 時間あたりの高さ。
     static let hourHeight: CGFloat = 48
     /// 時刻の目盛りの幅。
-    static let labelWidth: CGFloat = 40
+    static let labelWidth: CGFloat = 36
     /// 目盛りとブロックの間隔。
     static let labelGap: CGFloat = 6
     /// 時間軸の上下の余白。0:00 の目盛りが切れないようにする。
-    static let verticalInset: CGFloat = 8
+    static let verticalInset: CGFloat = Theme.Space.l
     /// ブロックの間隔。
     static let blockGap: CGFloat = 1
     /// ブロックを置く領域の幅。
-    static let eventAreaWidth: CGFloat =
-        MonthPopoverSizing.dayPaneWidth - MonthPopoverSizing.dayPaneLeadingInset - MonthPopoverSizing.dayPaneTrailingInset
-        - labelWidth - labelGap - 12
+    static let eventAreaWidth: CGFloat = MonthPopoverSizing.dayPaneWidth - 2 * paneInset - labelWidth - labelGap
+    /// 面の左右の余白。
+    static let paneInset: CGFloat = Theme.Space.l
     /// 1 分あたりの高さ。
     static var pointsPerMinute: CGFloat { hourHeight / 60 }
     /// 時間軸全体の高さ。
@@ -165,8 +198,7 @@ private struct DayScheduleContent: View {
     var body: some View {
         let schedule = viewModel.selectedDaySchedule
         let selectedID = viewModel.detailEventID
-        VStack(alignment: .leading, spacing: 8) {
-            header(schedule)
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
             if schedule.isUnavailable {
                 message("予定を表示できません")
             } else if !schedule.isLoaded {
@@ -174,31 +206,20 @@ private struct DayScheduleContent: View {
             } else {
                 if !schedule.allDay.isEmpty { allDaySection(schedule.allDay, selectedID: selectedID) }
                 if schedule.isEmpty {
-                    Text("予定はありません").font(.callout).foregroundStyle(.secondary)
+                    Text("予定はありません").font(Theme.Text.body).foregroundStyle(Theme.Ink.secondary)
                 }
                 timeline(schedule, selectedID: selectedID)
             }
         }
+        .padding(.top, schedule.isEmpty || !schedule.allDay.isEmpty ? Theme.Space.l : 0)
+        .padding(.horizontal, DayTimelineMetrics.paneInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func header(_ schedule: DayScheduleState) -> some View {
-        HStack(spacing: 6) {
-            Text(schedule.title).font(.title3.weight(.semibold))
-            if let label = schedule.relativeLabel {
-                Text(label).font(.callout.weight(.medium)).foregroundStyle(Color.accentColor)
-            }
-            Spacer()
-        }
-        .frame(height: MonthPopoverSizing.headerHeight)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 
     private func message(_ text: String) -> some View {
         Text(text)
-            .font(.callout)
-            .foregroundStyle(.secondary)
+            .font(Theme.Text.body)
+            .foregroundStyle(Theme.Ink.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -206,13 +227,14 @@ private struct DayScheduleContent: View {
 
     private func allDaySection(_ items: [DayScheduleItem], selectedID: CalendarEvent.Identity?) -> some View {
         ScrollView {
-            VStack(spacing: 3) {
+            VStack(spacing: AllDayItemRow.spacing) {
                 ForEach(items) { item in
                     AllDayItemRow(item: item, isSelected: item.id == selectedID) { viewModel.showDetail(of: item.id) }
                 }
             }
         }
-        .frame(height: min(CGFloat(items.count) * 25, 100))
+        .scrollIndicators(items.count > AllDayItemRow.visibleLimit ? .automatic : .never)
+        .frame(height: CGFloat(min(items.count, AllDayItemRow.visibleLimit)) * (AllDayItemRow.height + AllDayItemRow.spacing) - AllDayItemRow.spacing)
     }
 
     // MARK: 時間軸
@@ -226,6 +248,7 @@ private struct DayScheduleContent: View {
                 viewModel.showDetail(of: id)
             }
         }
+        .scrollIndicators(.never)
         .scrollPosition($scrollPosition)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
         .task(id: key) {
@@ -237,8 +260,13 @@ private struct DayScheduleContent: View {
     }
 }
 
-/// 終日の予定 1 件の行。外観に合わせたパレットの色で、薄い背景、枠線、左端の線を描く。
+/// 終日の予定 1 件の行。薄い背景、枠線、左端の線を、外観に合わせたパレットの色で描く。
 private struct AllDayItemRow: View {
+    static let height: CGFloat = 24
+    static let spacing: CGFloat = Theme.Space.xxs
+    /// スクロールせずに出す件数。
+    static let visibleLimit = 4
+
     let item: DayScheduleItem
     let isSelected: Bool
     let action: () -> Void
@@ -247,50 +275,80 @@ private struct AllDayItemRow: View {
 
     var body: some View {
         let roles = item.color.paletteRoles(colorScheme)
-        let isFaded = item.isPast || item.attendance == .declined
+        let isDeclined = item.attendance == .declined
+        let isQuiet = item.isPast || isDeclined
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+        let fill = ThemeColor(isSelected ? roles.selectedTintColor : roles.tintColor).opacity(isQuiet ? CalendarPalette.pastTintOpacity : 1)
         Button(action: action) {
-            HStack(spacing: 6) {
-                Text(item.title).font(.callout).lineLimit(1)
-                    .strikethrough(item.attendance == .declined)
-                    .opacity(isFaded ? CalendarPalette.pastTextOpacity : 1)
+            HStack(spacing: Theme.Space.s) {
+                Text(item.title).font(isQuiet ? Theme.Text.body : Theme.Text.control).lineLimit(1)
+                    .foregroundStyle(isQuiet ? Theme.Ink.secondary : Theme.Ink.primary)
+                    .strikethrough(isDeclined)
                 Spacer(minLength: 0)
                 if let label = item.attendance.label {
-                    Text(label).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                    Text(label).font(Theme.Text.metaStrong).foregroundStyle(Theme.Ink.secondary)
                 }
                 if let symbol = item.countdownMark.symbolName {
-                    Image(systemName: symbol).font(.callout).symbolRenderingMode(.multicolor)
+                    Image(systemName: symbol).font(Theme.Icon.row).symbolRenderingMode(.multicolor)
                 }
             }
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(
-                RoundedRectangle(cornerRadius: 4).fill(isSelected ? roles.selectedTintColor : roles.tintColor)
-                    .opacity(isFaded ? CalendarPalette.pastTextOpacity : 1)
-            )
+            .padding(.leading, Theme.Space.l)
+            .padding(.trailing, Theme.Space.m)
+            .frame(height: Self.height)
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: Theme.Radius.bar).fill(roles.accentColor)
+                    .opacity(isQuiet ? CalendarPalette.pastOpacity : 1)
+                    .frame(width: Theme.Line.bar).padding(.vertical, Theme.Space.xs).padding(.leading, Theme.Space.xs)
+            }
             .overlay {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 4).strokeBorder(roles.accentColor, lineWidth: 2)
-                } else if item.attendance == .needsResponse || item.attendance == .declined {
-                    RoundedRectangle(cornerRadius: 4)
-                        .strokeBorder(
-                            roles.accentColor.opacity(item.attendance == .declined ? CalendarPalette.pastTextOpacity : 1),
-                            style: StrokeStyle(lineWidth: 1, dash: CalendarPalette.statusDash)
-                        )
+                    shape.strokeBorder(roles.accentColor, lineWidth: Theme.Line.emphasis)
+                } else if item.attendance != .none {
+                    shape.strokeBorder(
+                        roles.accentColor.opacity(isDeclined ? CalendarPalette.pastTextOpacity : 1),
+                        style: StrokeStyle(lineWidth: Theme.Line.hairline, dash: Theme.Line.dash)
+                    )
                 }
             }
-            .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 1.5).fill(roles.accentColor)
-                    .opacity(item.attendance == .declined ? CalendarPalette.pastTextOpacity : item.isPast ? CalendarPalette.pastOpacity : 1)
-                    .frame(width: 3).padding(.vertical, 1)
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowButtonStyle(fill: fill))
         .accessibilityLabel(item.accessibilityLabel)
         .accessibilityHint("予定の詳細を開きます")
     }
 }
 
+/// 時間軸のブロックのホバーの面。カーソルの動きで `DayTimelineCanvas` を描き直さないよう、状態を持つ View を分ける。
+private struct DayTimelineHover: View {
+    /// ブロックの枠。0:00 の罫線を原点とする。
+    let frames: [CGRect]
+
+    @State private var hovered: Int?
+    @Environment(\.showsHoverState) private var showsHoverState
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            ForEach(frames.indices.filter { showsHoverState || $0 == hovered }, id: \.self) { index in
+                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                    .fill(Theme.Fill.hover)
+                    .frame(width: frames[index].width, height: frames[index].height)
+                    .offset(x: frames[index].minX, y: frames[index].minY + DayTimelineMetrics.verticalInset)
+            }
+        }
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in
+            let index: Int? = switch phase {
+            case .active(let location):
+                // 後に描いたブロックが上に見えるので、後ろから探す。
+                frames.lastIndex { $0.offsetBy(dx: 0, dy: DayTimelineMetrics.verticalInset).contains(location) }
+            case .ended: nil
+            }
+            if hovered != index { hovered = index }
+        }
+        .animation(Theme.Motion.hover, value: hovered)
+        .accessibilityHidden(true)
+    }
+}
 
 /// 時間軸の中身。上下の余白を含む高さの 1 つの `Canvas` で描き、クリックは全体で 1 つのジェスチャーにして、位置からブロックを求める。
 ///
@@ -316,6 +374,7 @@ private struct DayTimelineCanvas: View {
             if let currentMinute { Self.drawNowLine(minute: currentMinute, in: &context) }
         }
         .frame(height: DayTimelineMetrics.contentHeight)
+        .overlay { DayTimelineHover(frames: blocks.map { Self.frame(of: $0) }) }
         .contentShape(Rectangle())
         .onTapGesture { location in
             let point = CGPoint(x: location.x, y: location.y - DayTimelineMetrics.verticalInset)
@@ -356,59 +415,66 @@ private struct DayTimelineCanvas: View {
     }
 
     private static func drawHourGrid(in context: inout GraphicsContext) {
-        let lineX = DayTimelineMetrics.labelWidth + 2
-        let lineWidth = DayTimelineMetrics.eventAreaWidth + 6
+        let lineX = DayTimelineMetrics.labelWidth + DayTimelineMetrics.labelGap
+        let lineWidth = DayTimelineMetrics.eventAreaWidth
         for hour in 0..<24 {
             let y = CGFloat(hour) * DayTimelineMetrics.hourHeight
-            context.fill(Path(CGRect(x: lineX, y: y, width: lineWidth, height: 1)), with: .color(.primary.opacity(0.1)))
-            let label = context.resolve(Text(verbatim: "\(hour):00").font(.caption2.monospacedDigit()).foregroundStyle(Color.secondary))
+            context.fill(Path(CGRect(x: lineX, y: y, width: lineWidth, height: 1)), with: .style(Theme.Fill.grid))
+            let label = context.resolve(Text(verbatim: "\(hour):00").font(Theme.Text.micro.monospacedDigit()).foregroundStyle(Theme.Ink.secondary))
             context.draw(label, at: CGPoint(x: DayTimelineMetrics.labelWidth, y: y), anchor: .trailing)
         }
     }
 
-    /// ブロック 1 つ。選択中（`isSelected`）なら背景を濃くし、枠線を付ける。
+    /// ブロック 1 つ。次の予定と進行中の予定は背景を濃くし、選択中（`isSelected`）なら枠線も付ける。
     /// タイトルと時刻の並べ方は、ブロックの幅と高さを測って `DayBlockTextPlan` が決める。字の途中では切らない。
     /// 残り時間の記号があれば右端に置き、文字はその手前で切り詰める。
     private static func draw(_ block: DayScheduleBlock, isSelected: Bool, in context: inout GraphicsContext) {
         let frame = frame(of: block)
         let roles = block.item.color.paletteRoles(context.environment.colorScheme)
-        let shape = Path(roundedRect: frame, cornerRadius: 4)
+        let shape = Path(roundedRect: frame, cornerRadius: Theme.Radius.control, style: .continuous)
         let attendance = block.item.attendance
         let isDeclined = attendance == .declined
-        let isPast = block.item.isPast
-        // 辞退した予定は、過去の予定と同じ透明度で薄くし、取り消し線で区別する。
-        let isFaded = isPast || isDeclined
+        // 終わった予定と辞退した予定は同じ薄さにし、辞退は取り消し線と破線の枠で区別する。
+        let isQuiet = block.item.isPast || isDeclined
         context.drawLayer { layer in
             layer.clip(to: shape)
-            // 過去のブロックは、薄い背景と文字を薄くし、点と線は少しだけ薄くする。
             layer.drawLayer { background in
-                if isFaded { background.opacity = CalendarPalette.pastTextOpacity }
-                background.fill(shape, with: .color(isSelected ? roles.selectedTintColor : roles.tintColor))
+                if isQuiet { background.opacity = CalendarPalette.pastTintOpacity }
+                let isStrong = isSelected || block.item.emphasis != .none
+                background.fill(shape, with: .color(isStrong ? roles.selectedTintColor : roles.tintColor))
             }
             layer.drawLayer { edge in
-                if isFaded { edge.opacity = isDeclined ? CalendarPalette.pastTextOpacity : CalendarPalette.pastOpacity }
-                edge.fill(Path(CGRect(x: frame.minX, y: frame.minY, width: 3, height: frame.height)), with: .color(roles.accentColor))
+                if isQuiet { edge.opacity = CalendarPalette.pastOpacity }
+                edge.fill(
+                    Path(CGRect(x: frame.minX, y: frame.minY, width: Theme.Line.bar, height: frame.height)), with: .color(roles.accentColor)
+                )
             }
-            // 詳細を出している予定は、予定の色の枠線（2pt）で強調する。ブロックの形で切るので、外側の半分は切れる。内側に 2pt 入れて描く。
-            if isSelected { layer.stroke(Path(roundedRect: frame.insetBy(dx: 1, dy: 1), cornerRadius: 3), with: .color(roles.accentColor), lineWidth: 2) }
-            // 未回答の予定は予定の色の破線、辞退した予定は同じ破線を薄くして囲む。選択中の実線の枠を優先する。
-            if (attendance == .needsResponse || isDeclined), !isSelected {
+            // 詳細を出している予定は、予定の色の枠線で強調する。ブロックの形で切るので、線の幅の半分だけ内側に描く。
+            if isSelected {
+                let inset = Theme.Line.emphasis / 2
                 layer.stroke(
-                    Path(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 3.5),
+                    Path(roundedRect: frame.insetBy(dx: inset, dy: inset), cornerRadius: Theme.Radius.control - inset, style: .continuous),
+                    with: .color(roles.accentColor), lineWidth: Theme.Line.emphasis
+                )
+            }
+            // 未回答の予定は予定の色の破線、辞退した予定は同じ破線を薄くして囲む。選択中の実線の枠を優先する。
+            if attendance != .none, !isSelected {
+                layer.stroke(
+                    Path(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), cornerRadius: Theme.Radius.control - 0.5, style: .continuous),
                     with: .color(roles.accentColor.opacity(isDeclined ? CalendarPalette.pastTextOpacity : 1)),
-                    style: StrokeStyle(lineWidth: 1, dash: CalendarPalette.statusDash)
+                    style: StrokeStyle(lineWidth: Theme.Line.hairline, dash: Theme.Line.dash)
                 )
             }
             let markSymbol = block.item.countdownMark.symbolName
             let markReserve: CGFloat = markSymbol == nil ? 0 : markSize + 3
             let textRect = CGRect(
-                x: frame.minX + 8, y: frame.minY + 1,
-                width: max(0, frame.width - 13 - markReserve), height: max(0, frame.height - 2)
+                x: frame.minX + Theme.Space.m + 1, y: frame.minY + (frame.height >= stackedInsetHeight ? 3 : 1),
+                width: max(0, frame.width - 14 - markReserve), height: max(0, frame.height - (frame.height >= stackedInsetHeight ? 4 : 2))
             )
             let plan = textPlan(for: block.item, size: textRect.size, in: layer)
-            let titleColor = Color.primary.opacity(isFaded ? CalendarPalette.pastTextOpacity : 1)
+            let titleColor = isQuiet ? Theme.Ink.secondary : Theme.Ink.primary
             func resolved(_ text: String, _ role: DayBlockTextPlan.Role) -> GraphicsContext.ResolvedText {
-                layer.resolve(Text(verbatim: text).font(font(of: role)).foregroundStyle(role == .time ? Color.secondary : titleColor)
+                layer.resolve(Text(verbatim: text).font(font(of: role)).foregroundStyle(role == .time ? Theme.Ink.secondary : titleColor)
                     .strikethrough(isDeclined && role != .time))
             }
             var markY = frame.midY
@@ -440,6 +506,8 @@ private struct DayTimelineCanvas: View {
 
     /// 残り時間の記号の 1 辺の大きさ。
     private static let markSize: CGFloat = 15
+    /// 文字の上に余白を足すブロックの高さ。これより低いブロックは、文字を置く高さを優先する。
+    private static let stackedInsetHeight: CGFloat = DayBlockTextPlan.stackedMinimumHeight + 4
 
     /// 残り時間の記号を、`rightEdge` に右端を合わせて描く。`symbol` が `nil` なら何も描かない。
     private static func drawMark(_ symbol: String?, rightEdge: CGFloat, midY: CGFloat, maxSize: CGFloat, in context: inout GraphicsContext) {
@@ -452,12 +520,12 @@ private struct DayTimelineCanvas: View {
         context.draw(image, in: CGRect(x: rightEdge - fitted.width, y: midY - fitted.height / 2, width: fitted.width, height: fitted.height))
     }
 
-    private static func font(of role: DayBlockTextPlan.Role) -> Font {
+    nonisolated private static func font(of role: DayBlockTextPlan.Role) -> Font {
         switch role {
-        case .stackedTitle: .callout.weight(.semibold)
-        case .time: .caption2.monospacedDigit()
-        case .lineTitle: .caption.weight(.semibold)
-        case .tinyTitle(let size): .system(size: size, weight: .semibold)
+        case .stackedTitle: Theme.Text.control
+        case .time: Theme.Text.micro.monospacedDigit()
+        case .lineTitle: Theme.Text.meta.weight(.medium)
+        case .tinyTitle(let size): .system(size: size, weight: .medium)
         }
     }
 
@@ -494,9 +562,12 @@ private struct DayTimelineCanvas: View {
 
     private static func drawNowLine(minute: Int, in context: inout GraphicsContext) {
         let y = CGFloat(minute) * DayTimelineMetrics.pointsPerMinute
-        let lineX = DayTimelineMetrics.labelWidth + 2
-        context.fill(Path(CGRect(x: lineX, y: y - 0.75, width: DayTimelineMetrics.eventAreaWidth + 6, height: 1.5)), with: .color(.red))
-        context.fill(Path(ellipseIn: CGRect(x: lineX - 4, y: y - 4, width: 8, height: 8)), with: .color(.red))
+        // 点は目盛りの文字の右に置き、同じ高さの時刻の文字に重ねない。
+        let lineX = DayTimelineMetrics.labelWidth + DayTimelineMetrics.labelGap
+        let dot: CGFloat = 7
+        context.fill(
+            Path(CGRect(x: lineX, y: y - 0.75, width: DayTimelineMetrics.eventAreaWidth, height: 1.5)), with: .style(Theme.Fill.now)
+        )
+        context.fill(Path(ellipseIn: CGRect(x: lineX - dot / 2 + 1, y: y - dot / 2, width: dot, height: dot)), with: .style(Theme.Fill.now))
     }
 }
-

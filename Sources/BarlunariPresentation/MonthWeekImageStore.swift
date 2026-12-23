@@ -8,7 +8,7 @@ import Synchronization
 /// 日の数字と今日の印（マスの層）と、予定のバーと文字と「他 N 件」（予定の層）を、それぞれ 1 枚の画像に描いておく。
 /// 行の `Canvas` は、画像があれば貼るだけで済み、文字の解決と図形の描画をスクロールで行を作るフレームでしなくてよい。
 ///
-/// 画像は、描いたときの入力（日の表示内容、予定の配置）と、描いた条件（行の大きさ、ライトとダーク、倍率）を一緒に覚える。
+/// 画像は、描いたときの入力（日の表示内容、予定の配置）と、描いた条件（行の大きさ、ライトとダーク、コントラスト、倍率）を一緒に覚える。
 /// 取り出すときに今の入力と条件が同じかを比べ、違えば無かったことにする。予定の読み込み、日付の変化、外観・倍率・行の大きさの変化は、
 /// 入力か条件が変わるので、古い画像が使われることはない。条件が変わったときは、記憶している画像をすべて捨てる。
 ///
@@ -19,12 +19,15 @@ final class MonthWeekImageStore: Sendable {
     struct Spec: Hashable, Sendable {
         let size: CGSize
         let colorScheme: ColorScheme
+        /// 「コントラストを上げる」がオンか。
+        let contrast: ColorSchemeContrast
         /// 倍率を 100 倍した整数。
         let displayScale: Int
 
-        init(size: CGSize, colorScheme: ColorScheme, displayScale: CGFloat) {
+        init(size: CGSize, colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard, displayScale: CGFloat) {
             self.size = size
             self.colorScheme = colorScheme
+            self.contrast = contrast
             self.displayScale = Int((displayScale * 100).rounded())
         }
 

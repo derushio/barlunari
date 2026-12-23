@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// パレットの全色を、役割ごとに並べた一覧。色の見やすさの確認に使う。外観は環境の `colorScheme` に従う。
-/// 各色に、名前、塗りに文字を載せた帯、薄い背景のブロックに標準の文字、点と線を並べる。
+/// 各色に、名前、薄い背景のブロックに標準の文字、点と線を並べる。
 public struct CalendarPalettePreviewView: View {
     @Environment(\.colorScheme) private var colorScheme
 
@@ -36,13 +36,6 @@ private struct PaletteSwatchCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.caption.weight(.semibold))
-            // 塗りと、塗りの上の文字（月表示の終日の帯）。
-            Text("終日の予定")
-                .font(.caption)
-                .foregroundStyle(color.onFillColor)
-                .padding(.horizontal, 6)
-                .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 4).fill(color.fillColor))
             // 薄い背景と標準の文字、左端の線（日の欄のブロック）。選択中は濃い背景と枠線。
             HStack(spacing: 4) {
                 block(background: color.tintColor, border: nil)

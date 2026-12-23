@@ -13,7 +13,7 @@ struct MonthGridView: View {
     let viewModel: CalendarPopoverViewModel
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: Theme.Space.xs) {
             WeekdayHeaderRow(viewModel: viewModel)
             WeekScrollView(viewModel: viewModel, rowHeight: Self.rowHeight, viewportHeight: Self.visibleHeight) { index in
                 WeekRowView(viewModel: viewModel, weekIndex: index)
@@ -30,8 +30,8 @@ struct WeekdayHeaderRow: View {
         HStack(spacing: 0) {
             ForEach(Array(viewModel.weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
                 Text(symbol)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(Theme.Text.micro)
+                    .foregroundStyle(Theme.Ink.secondary)
                     .frame(maxWidth: .infinity)
             }
         }
@@ -54,6 +54,8 @@ private struct WeekRowView: View {
     private static let circleSize: CGFloat = 24
     private static let dotSize: CGFloat = 4
     private static let dotSpacing: CGFloat = 2
+    /// 選択日の角丸の面の幅。日の数字と予定の点を囲む。
+    private static let selectionWidth: CGFloat = 32
 
     var body: some View {
         let cells = viewModel.weekCells(at: weekIndex)
@@ -90,20 +92,21 @@ private struct WeekRowView: View {
             let centerX = (CGFloat(column) + 0.5) * cellWidth
             // マスの上下の余白は 1pt。円の領域は上端から 1pt 下に置く。
             let circleRect = CGRect(x: centerX - circleSize / 2, y: 1, width: circleSize, height: circleSize)
+            // 選択日は角丸の面、今日は塗りつぶした円で、色だけでなく形でも区別する。今日を選んでいるときは、円の後ろに面が見える。
+            if state.isSelected {
+                let rect = CGRect(x: centerX - selectionWidth / 2, y: 0, width: selectionWidth, height: size.height - 1)
+                context.fill(
+                    Path(roundedRect: rect, cornerRadius: Theme.Radius.control + 2, style: .continuous), with: .style(Theme.Fill.selection)
+                )
+            }
             if state.isToday {
                 context.fill(Path(ellipseIn: circleRect), with: .color(.accentColor))
             }
-            if state.isSelected {
-                // strokeBorder と同じく、枠が円の領域の内側に収まるようにする。
-                let stroke = circleRect.insetBy(dx: 0.75, dy: 0.75)
-                let color: Color = state.isToday ? Color.primary.opacity(0.7) : .accentColor
-                context.stroke(Path(ellipseIn: stroke), with: .color(color), lineWidth: 1.5)
-            }
             // 数字は翻訳しないので、ローカライズの辞書を引かない verbatim にする。行を描くたびに 7 回引くと、行が見え始めるフレームが重くなる。
             let text = Text(verbatim: String(state.number))
-                .font(.system(size: 12))
+                .font(state.isToday || state.isSelected ? Theme.Text.dayNumberStrong : Theme.Text.dayNumber)
                 .monospacedDigit()
-                .foregroundColor(numberColor(state))
+                .foregroundStyle(numberColor(state))
             context.draw(context.resolve(text), at: CGPoint(x: circleRect.midX, y: circleRect.midY), anchor: .center)
 
             let dots = state.dotColors
@@ -111,7 +114,7 @@ private struct WeekRowView: View {
             let dotsWidth = CGFloat(dots.count) * dotSize + CGFloat(dots.count - 1) * dotSpacing
             let dotsTop = circleRect.maxY + 1
             var dotContext = context
-            dotContext.opacity = state.isInMonth ? 1 : 0.4
+            dotContext.opacity = state.isInMonth ? 1 : Theme.Ink.outsideMonthOpacity
             for (index, color) in dots.enumerated() {
                 let x = centerX - dotsWidth / 2 + CGFloat(index) * (dotSize + dotSpacing)
                 dotContext.fill(Path(ellipseIn: CGRect(x: x, y: dotsTop, width: dotSize, height: dotSize)), with: .color(color.paletteRoles(context.environment.colorScheme).accentColor))
@@ -119,13 +122,13 @@ private struct WeekRowView: View {
         }
     }
 
-    private static func numberColor(_ state: DayCellState) -> Color {
-        if state.isToday { return .white }
-        let base: Color = switch state.weekdayKind {
-        case .sunday: .red
-        case .saturday: .blue
-        case .weekday: .primary
+    private static func numberColor(_ state: DayCellState) -> ThemeColor {
+        if state.isToday { return Theme.Ink.onAccent }
+        let base = switch state.weekdayKind {
+        case .sunday: Theme.Ink.sunday
+        case .saturday: Theme.Ink.saturday
+        case .weekday: Theme.Ink.primary
         }
-        return state.isInMonth ? base : base.opacity(0.35)
+        return state.isInMonth ? base : base.opacity(Theme.Ink.outsideMonthOpacity)
     }
 }

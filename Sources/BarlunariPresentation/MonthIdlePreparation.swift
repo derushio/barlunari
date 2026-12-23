@@ -56,13 +56,13 @@ final class MonthIdlePreparation {
         self.viewModel = viewModel
     }
 
-    /// 用意の対象。外観（ライトとダーク、倍率）と行の大きさが変わると、対象も変わる。
+    /// 用意の対象。外観（ライトとダーク、コントラスト、倍率）と行の大きさが変わると、対象も変わる。
     func target(
-        firstVisibleWeek: Int, size: CGSize, colorScheme: ColorScheme = .light, displayScale: CGFloat = 2
+        firstVisibleWeek: Int, size: CGSize, colorScheme: ColorScheme = .light, contrast: ColorSchemeContrast = .standard, displayScale: CGFloat = 2
     ) -> Target {
         Target(
             firstVisibleWeek: firstVisibleWeek,
-            spec: MonthWeekImageStore.Spec(size: size, colorScheme: colorScheme, displayScale: displayScale),
+            spec: MonthWeekImageStore.Spec(size: size, colorScheme: colorScheme, contrast: contrast, displayScale: displayScale),
             stamp: viewModel.monthLayoutStamp
         )
     }
