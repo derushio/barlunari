@@ -19,8 +19,9 @@ struct EventDetailActions {
 
 /// 予定の詳細。予定一覧か日の欄と入れ替えて出すか、月表示の詳細の列に出す。内容が領域より長ければスクロールする。
 ///
-/// 上から、タイトルと日時、会議への参加、出欠の回答、場所などの情報、参加者、メモ、残り時間の設定の順に並べる。
-/// アクセント色で塗るのは「参加」だけにする。
+/// 上から、タイトルと日時、会議への参加と出欠の回答、場所などの情報、参加者、メモ、残り時間の設定の順に並べる。
+/// 次の予定と進行中の予定は「参加」を先に、ほかの予定は出欠を先に出す。順序は出欠に左右されないので、回答しても押したボタンは動かない。
+/// アクセント色で塗るのは、次の予定と進行中の予定の「参加」だけにする。未回答の予定では塗らず、出欠のボタンの文字をアクセント色にして先に目に入れる。
 /// リンクと「参加」ボタンは環境の `openURL` で開く。`CalendarPopoverView` が `openURL` を ViewModel に向ける。
 struct EventDetailView: View {
     let detail: EventDetailState
@@ -72,13 +73,9 @@ struct EventDetailView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
             heading
-            if let meetingURL = detail.meetingURL {
-                Button { openURL(meetingURL) } label: {
-                    Label("参加", systemImage: "video.fill")
-                }
-                .buttonStyle(ActionButtonStyle(isProminent: true, height: Theme.Size.action, fillsWidth: true))
-            }
+            if detail.emphasis != .none { joinButton }
             if let rsvp = detail.rsvp { rsvpSection(rsvp) }
+            if detail.emphasis == .none { joinButton }
             if hasInformation { information }
             if !detail.participants.isEmpty { participants }
             if let notes = detail.notes {
@@ -94,6 +91,17 @@ struct EventDetailView: View {
             countdownSection
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var joinButton: some View {
+        if let meetingURL = detail.meetingURL {
+            let isProminent = detail.emphasis != .none && detail.rsvp?.current != .needsAction
+            Button { openURL(meetingURL) } label: {
+                Label("参加", systemImage: "video.fill")
+            }
+            .buttonStyle(ActionButtonStyle(isProminent: isProminent, height: Theme.Size.action, fillsWidth: true))
+        }
     }
 
     /// タイトルと日時。閉じるボタンがあるときは、その分だけ右を空ける。
@@ -187,14 +195,14 @@ struct EventDetailView: View {
             }
             HStack(spacing: Theme.Space.s) {
                 ForEach(AttendanceResponse.allCases, id: \.self) { response in
-                    rsvpButton(response, isSelected: rsvp.current == response.attendance)
+                    rsvpButton(response, isSelected: rsvp.current == response.attendance, awaitsResponse: rsvp.current == .needsAction)
                 }
             }
             .disabled(rsvp.isResponding)
             if let message = rsvp.errorMessage {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Theme.Ink.warning)
                         .accessibilityHidden(true)
                     Text(message).fixedSize(horizontal: false, vertical: true)
                 }
@@ -207,15 +215,16 @@ struct EventDetailView: View {
         }
     }
 
-    private func rsvpButton(_ response: AttendanceResponse, isSelected: Bool) -> some View {
+    private func rsvpButton(_ response: AttendanceResponse, isSelected: Bool, awaitsResponse: Bool) -> some View {
         Button { actions.respond(response) } label: {
             HStack(spacing: Theme.Space.xs) {
                 Image(systemName: response.symbol(isSelected: isSelected))
-                    .foregroundStyle(isSelected ? Theme.Ink.accent : Theme.Ink.secondary)
+                    .foregroundStyle(isSelected || awaitsResponse ? Theme.Ink.accent : Theme.Ink.secondary)
                 Text(response.title)
+                    .foregroundStyle(awaitsResponse ? Theme.Ink.accent : Theme.Ink.primary)
             }
         }
-        .buttonStyle(RSVPButtonStyle(isSelected: isSelected))
+        .buttonStyle(RSVPButtonStyle(isSelected: isSelected, isStrong: isSelected || awaitsResponse))
         .accessibilityLabel(response.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -295,21 +304,23 @@ struct ParticipantRowView: View {
 
     private var symbolColor: ThemeColor {
         switch state.attendance {
-        case .accepted: ThemeColor(.green)
-        case .tentative: ThemeColor(.orange)
-        case .declined: ThemeColor(.red)
+        case .accepted: Theme.Ink.accepted
+        case .tentative: Theme.Ink.warning
+        case .declined: Theme.Ink.declined
         case .needsAction, .notApplicable: Theme.Ink.secondary
         }
     }
 }
 
-/// 出欠の回答ボタン。選んでいるボタンは、アクセント色の薄い面と枠、太い文字で区別する。「参加」より弱く見えるよう、塗りつぶさない。
+/// 出欠の回答ボタン。選んでいるボタンは、アクセント色の薄い面と枠、太い文字で区別する。塗りつぶしは「参加」だけに使う。
 private struct RSVPButtonStyle: ButtonStyle {
     let isSelected: Bool
+    /// 太い文字にするか。
+    let isStrong: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(isSelected ? Theme.Text.control.weight(.semibold) : Theme.Text.control)
+            .font(isStrong ? Theme.Text.controlStrong : Theme.Text.control)
             .lineLimit(1)
             .frame(maxWidth: .infinity, minHeight: Theme.Size.control)
             .modifier(ControlSurface(rest: isSelected ? Theme.Fill.selection : Theme.Fill.control, isPressed: configuration.isPressed))

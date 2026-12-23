@@ -23,6 +23,8 @@ enum Theme {
         static let body = Font.system(size: 12)
         /// ボタンの文字。
         static let control = Font.system(size: 12, weight: .medium)
+        /// 選んでいるボタンと、先に目に入れるボタンの文字。
+        static let controlStrong = Font.system(size: 12, weight: .semibold)
         /// 時刻、場所、状態の語、最終更新。
         static let meta = Font.system(size: 11)
         static let metaStrong = Font.system(size: 11, weight: .semibold)
@@ -104,6 +106,10 @@ enum Theme {
         static let error = sunday
         /// 「今日」や開いているボタンの、アクセント色の文字とアイコン。小さい文字でも読めるよう、アクセント色を背景から離した明るさにする。
         static let accent = ThemeColor(light: Color.accentColor.mix(with: .black, by: 0.25), dark: Color.accentColor.mix(with: .white, by: 0.35))
+        /// 参加者の出欠と、エラーのアイコンの色。
+        static let accepted = ThemeColor(.green)
+        static let warning = ThemeColor(.orange)
+        static let declined = ThemeColor(.red)
         /// 塗りつぶしたアクセント色の上の文字。
         static let onAccent = ThemeColor(Color(nsColor: .alternateSelectedControlTextColor))
         /// 表示月の外の日の数字の不透明度。

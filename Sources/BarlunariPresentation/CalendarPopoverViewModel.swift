@@ -1240,6 +1240,15 @@ public final class CalendarPopoverViewModel {
         return .none
     }
 
+    /// 詳細に出す予定が、次の予定か進行中か。一覧で強調の付く日があれば、同じ強調にする。
+    private func detailEmphasis(of event: CalendarEvent) -> EventEmphasis {
+        guard case .timed(let interval) = event.schedule else { return .none }
+        let now = dateProvider.now
+        let startDay = CalendarDay(date: interval.start, calendar: dateProvider.calendar)
+        let atStart = emphasis(of: event, on: startDay, now: now, nextStart: nextEventStart(shownOn: startDay, now: now))
+        return atStart == .none ? emphasis(of: event, on: today, now: now, nextStart: nil) : atStart
+    }
+
     private func detail(for event: CalendarEvent) -> EventDetailState {
         let calendar = snapshot.calendar(for: event.calendarIdentity)
         return EventDetailState(
@@ -1251,6 +1260,7 @@ public final class CalendarPopoverViewModel {
             accountName: snapshot.account(for: event.accountID)?.name,
             location: event.location,
             meetingURL: event.meetingURL,
+            emphasis: detailEmphasis(of: event),
             detailURL: event.detailURL,
             attendanceText: event.attendance.displayText,
             includedInCountdown: countdownPolicy.isTarget(event),

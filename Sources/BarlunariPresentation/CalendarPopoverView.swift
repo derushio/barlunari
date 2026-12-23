@@ -225,8 +225,11 @@ private struct AgendaOrDetail: View {
                 .accessibilityHidden(isCovered)
                 .transaction(value: isCovered) { $0.animation = nil }
             if let detail {
-                EventDetailView(detail: detail, onBack: viewModel.closeDetail, actions: .init(viewModel))
-                    .transition(Theme.Motion.disclosureTransition(reduceMotion: reduceMotion))
+                // 次の予定と進行中は時刻で変わるので、1 分ごとに読み直す。
+                TimelineView(.everyMinute) { _ in
+                    EventDetailView(detail: viewModel.eventDetail ?? detail, onBack: viewModel.closeDetail, actions: .init(viewModel))
+                }
+                .transition(Theme.Motion.disclosureTransition(reduceMotion: reduceMotion))
             } else if isFilterOpen {
                 CalendarFilterView(viewModel: viewModel)
                     .padding(Theme.Space.l)

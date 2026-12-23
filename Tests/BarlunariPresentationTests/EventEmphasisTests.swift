@@ -178,6 +178,31 @@ import Testing
         #expect(nextBlock.item.accessibilityLabel.hasPrefix("次の予定、\(nextBlock.item.timeText)、夕食"))
     }
 
+    @Test func 詳細にも一覧と同じ判定が付く() async throws {
+        let popover = await loaded(SampleData.events, now: at(24, 14, 30))
+        func detailEmphasis(_ title: String) throws -> EventEmphasis? {
+            popover.showDetail(of: try #require(popover.section(of: today).rows.first { $0.title == title }))
+            defer { popover.closeDetail() }
+            return popover.eventDetail?.emphasis
+        }
+        #expect(try detailEmphasis("デザインレビュー") == .ongoing)
+        #expect(try detailEmphasis("夕食") == .next)
+        #expect(try detailEmphasis("朝会") == EventEmphasis.none)
+        #expect(try detailEmphasis("辞退した会議") == EventEmphasis.none)
+    }
+
+    @Test func 日をまたぐ予定の詳細は_どの日から開いても同じ判定になる() async throws {
+        let ongoing = await loaded([try timed("夜行", from: at(23, 23), to: at(25, 6))])
+        for day in [SampleData.day(2026, 10, 23), today, tomorrow] {
+            ongoing.showDetail(of: try #require(ongoing.section(of: day).rows.first))
+            #expect(ongoing.eventDetail?.emphasis == .ongoing)
+            ongoing.closeDetail()
+        }
+        let next = await loaded([try timed("夜行", from: at(24, 23), to: at(25, 6))])
+        next.showDetail(of: try #require(next.section(of: tomorrow).rows.first))
+        #expect(next.eventDetail?.emphasis == .next)
+    }
+
     @Test func 強調の語() {
         #expect(EventEmphasis.none.label == nil)
         #expect(EventEmphasis.next.label == "次の予定")

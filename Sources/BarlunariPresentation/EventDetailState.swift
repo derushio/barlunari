@@ -12,6 +12,8 @@ public struct EventDetailState: Equatable, Sendable {
     public let accountName: String?
     public let location: String?
     public let meetingURL: URL?
+    /// 次の予定か、進行中か。一覧の行と同じ判定で、「参加」の強さと位置を決める。
+    public let emphasis: EventEmphasis
     public let detailURL: URL?
     /// 自分の出欠。出欠の概念がない予定では `nil`。
     public let attendanceText: String?

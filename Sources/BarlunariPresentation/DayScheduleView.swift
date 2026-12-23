@@ -47,10 +47,13 @@ struct MonthDayPane: View {
                 .allowsHitTesting(!isCovered)
                 .accessibilityHidden(isCovered)
             if let detail {
-                EventDetailView(
-                    detail: detail, onBack: viewModel.closeDetail, actions: .init(viewModel),
-                    backTitle: "スケジュール", backAccessibilityLabel: "スケジュールに戻る"
-                )
+                // 次の予定と進行中は時刻で変わるので、1 分ごとに読み直す。
+                TimelineView(.everyMinute) { _ in
+                    EventDetailView(
+                        detail: viewModel.eventDetail ?? detail, onBack: viewModel.closeDetail, actions: .init(viewModel),
+                        backTitle: "スケジュール", backAccessibilityLabel: "スケジュールに戻る"
+                    )
+                }
                 .transition(Theme.Motion.disclosureTransition(reduceMotion: reduceMotion))
             } else if isFilterOpen {
                 CalendarFilterView(viewModel: viewModel)
@@ -94,10 +97,12 @@ struct MonthDetailColumn: View {
         let isFilterOpen = viewModel.isCalendarFilterOpen
         ZStack(alignment: .top) {
             if let detail {
-                EventDetailView(
-                    detail: detail, onBack: viewModel.closeDetail, actions: .init(viewModel),
-                    backTitle: "", backAccessibilityLabel: "詳細を閉じる", showsCloseButton: true, inset: Theme.Space.xl
-                )
+                TimelineView(.everyMinute) { _ in
+                    EventDetailView(
+                        detail: viewModel.eventDetail ?? detail, onBack: viewModel.closeDetail, actions: .init(viewModel),
+                        backTitle: "", backAccessibilityLabel: "詳細を閉じる", showsCloseButton: true, inset: Theme.Space.xl
+                    )
+                }
                 .transition(.opacity)
             } else if isFilterOpen {
                 CalendarFilterView(viewModel: viewModel)
