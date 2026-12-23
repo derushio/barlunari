@@ -70,34 +70,46 @@ private struct AgendaSectionContent: View {
     let section: AgendaSectionState
 
     var body: some View {
-        // 予定の多い日の行を 1 フレームでまとめて作ると、スクロールの 1 フレームの CPU 時間が上限を超えるので、行も見える分から作る。
-        LazyVStack(alignment: .leading, spacing: Theme.Space.xxs) {
-            HStack(spacing: Theme.Space.s) {
-                Text(section.title).font(Theme.Text.metaStrong)
-                    .foregroundStyle(section.relativeLabel == nil ? Theme.Ink.secondary : Theme.Ink.primary)
-                if let label = section.relativeLabel {
-                    Text(label).font(Theme.Text.metaStrong).foregroundStyle(Theme.Ink.accent)
-                }
-            }
-            .padding(.horizontal, AgendaRowView.horizontalInset)
-            // 見出しが面の一番上に来たときに、面の縁に付かないようにする。
-            .padding(.top, Theme.Space.m)
-            .padding(.bottom, Theme.Space.xxs)
-            if !section.isLoaded {
-                note("読み込み中…")
-            } else if section.rows.isEmpty {
-                note("予定はありません")
-            } else {
-                ForEach(section.rows) { row in
-                    AgendaRowView(
-                        state: row,
-                        onOpenMeeting: { viewModel.openMeeting(of: row) },
-                        onShowDetail: { viewModel.showDetail(of: row) }
-                    )
-                }
+        // 予定のある日の行を 1 フレームでまとめて作ると、スクロールの 1 フレームの CPU 時間が上限を超えるので、見える行から作る。
+        // 空の日は、見える分から作る仕組みの費用のほうが大きいので、まとめて作る。
+        if !section.rows.isEmpty {
+            LazyVStack(alignment: .leading, spacing: Theme.Space.xxs) { content }
+        } else {
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        header
+        if !section.isLoaded {
+            note("読み込み中…")
+        } else if section.rows.isEmpty {
+            note("予定はありません")
+        } else {
+            ForEach(section.rows) { row in
+                AgendaRowView(
+                    state: row,
+                    onOpenMeeting: { viewModel.openMeeting(of: row) },
+                    onShowDetail: { viewModel.showDetail(of: row) }
+                )
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var header: some View {
+        HStack(spacing: Theme.Space.s) {
+            Text(section.title).font(Theme.Text.metaStrong)
+                .foregroundStyle(section.relativeLabel == nil ? Theme.Ink.secondary : Theme.Ink.primary)
+            if let label = section.relativeLabel {
+                Text(label).font(Theme.Text.metaStrong).foregroundStyle(Theme.Ink.accent)
+            }
+        }
+        .padding(.horizontal, AgendaRowView.horizontalInset)
+        // 見出しが面の一番上に来たときに、面の縁に付かないようにする。
+        .padding(.top, Theme.Space.m)
+        .padding(.bottom, Theme.Space.xxs)
     }
 
     private func note(_ text: String) -> some View {
