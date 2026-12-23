@@ -738,6 +738,30 @@ func runSnapshots(outputDirectory: URL) async throws {
         try await renderBoth(popoverView(fixture), named: name)
     }
 
+    // 次の予定が未回答の時刻（10 月 28 日 14:30。15:00 から「新機能の企画会議」）。
+    do {
+        let fixture = Fixture(events: SampleData.monthViewEvents, now: SampleData.date(2026, 10, 28, 14, 30))
+        fixture.popover.reload()
+        await fixture.popover.waitForLoad()
+        try await renderBoth(popoverView(fixture), named: "popover-next-needs-response")
+        fixture.popover.showDetail(of: invitationID)
+        try await renderBoth(popoverView(fixture), named: "popover-detail-next-needs-response")
+    }
+
+    // 選択日を丸ごと埋める進行中の予定。終日の欄に出る。
+    do {
+        let overnight = CalendarEvent(
+            accountID: SampleData.workCalendar.accountID, id: try EventID("overnight"), calendarID: SampleData.workCalendar.calendarID,
+            title: "夜行の移動", schedule: .timed(DateInterval(
+                start: SampleData.date(2026, 10, 23, 23, 0), end: SampleData.date(2026, 10, 25, 6, 0)
+            )), attendance: .accepted
+        )
+        let fixture = Fixture(events: SampleData.monthViewEvents + [overnight], displayMode: .month)
+        fixture.popover.reload()
+        await fixture.popover.waitForLoad()
+        try await renderBoth(popoverView(fixture), named: "month-ongoing-entire-day")
+    }
+
     // コンパクト表示の最初の読み込み中。
     do {
         let fixture = Fixture()
