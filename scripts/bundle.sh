@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$ROOT/build/Barlunari.app"
-VERSION="${BARLUNARI_VERSION:-0.1.0}"
+VERSION="${BARLUNARI_VERSION:-0.2.0}"
 
 cd "$ROOT"
 swift build -c release --product BarlunariApp
