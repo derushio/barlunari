@@ -42,6 +42,8 @@ public final class CalendarPopoverViewModel {
     public private(set) var lastUpdated: Date?
     /// 詳細を表示している予定。`nil` なら予定一覧を表示する。
     public private(set) var detailEventID: CalendarEvent.Identity?
+    /// 詳細で「参加」を出欠より先に出すか。詳細を開いたときに決める。
+    private var detailJoinComesFirst = false
     /// ポップオーバーの表示モード。起動時に保存した値を読み、`setDisplayMode(_:)` で変える。
     public private(set) var displayMode: CalendarDisplayMode
     /// View に一覧のスクロールを求める要求。ViewModel が選択日を変えたときだけ更新する。利用者のスクロールでは更新しない。
@@ -792,9 +794,12 @@ public final class CalendarPopoverViewModel {
 
     /// 予定を詳細として表示する。読み込み済みの予定にないときは何もしない。表示するカレンダーの一覧は閉じる。
     public func showDetail(of id: CalendarEvent.Identity) {
-        guard event(for: id) != nil else { return }
+        guard let event = event(for: id) else { return }
         isCalendarFilterOpen = false
-        if detailEventID != id { resetRSVP() }
+        if detailEventID != id {
+            resetRSVP()
+            detailJoinComesFirst = detailEmphasis(of: event) != .none
+        }
         detailEventID = id
     }
 
@@ -1261,6 +1266,7 @@ public final class CalendarPopoverViewModel {
             location: event.location,
             meetingURL: event.meetingURL,
             emphasis: detailEmphasis(of: event),
+            joinComesFirst: detailJoinComesFirst,
             detailURL: event.detailURL,
             attendanceText: event.attendance.displayText,
             includedInCountdown: countdownPolicy.isTarget(event),

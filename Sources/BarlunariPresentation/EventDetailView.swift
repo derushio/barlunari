@@ -20,8 +20,7 @@ struct EventDetailActions {
 /// 予定の詳細。予定一覧か日の欄と入れ替えて出すか、月表示の詳細の列に出す。内容が領域より長ければスクロールする。
 ///
 /// 上から、タイトルと日時、会議への参加と出欠の回答、場所などの情報、参加者、メモ、残り時間の設定の順に並べる。
-/// 次の予定と進行中の予定は「参加」を先に、ほかの予定は出欠を先に出す。順序は出欠に左右されないので、回答しても押したボタンは動かない。
-/// アクセント色で塗るのは、次の予定と進行中の予定の「参加」だけにする。未回答の予定では塗らず、出欠のボタンの文字をアクセント色にして先に目に入れる。
+/// 「参加」と出欠の順序は `EventDetailState.joinComesFirst`、「参加」を塗るかは `EventDetailState.isJoinProminent` に従う。
 /// リンクと「参加」ボタンは環境の `openURL` で開く。`CalendarPopoverView` が `openURL` を ViewModel に向ける。
 struct EventDetailView: View {
     let detail: EventDetailState
@@ -54,16 +53,20 @@ struct EventDetailView: View {
                 .padding(.leading, inset - Theme.Space.s)
                 .padding(.vertical, Theme.Space.s)
             }
+            if showsCloseButton {
+                // スクロールする内容のボタンが閉じるボタンに重ならないよう、タイトルの行はスクロールの外に固定する。
+                HStack(alignment: .top, spacing: Theme.Space.xs) {
+                    heading
+                    CloseButton(accessibilityLabel: backAccessibilityLabel, action: onBack)
+                        .keyboardShortcut(.cancelAction)
+                        .padding([.top, .trailing], -Theme.Space.xs)
+                }
+                .padding([.top, .horizontal], inset)
+                .padding(.bottom, Theme.Space.l)
+            }
             // スクロールバーが内容に重ならず、内容が面の下端まで見えるよう、余白はスクロールする内容の側に付ける。
             ScrollView {
-                content.padding([.horizontal, .bottom], inset).padding(.top, showsCloseButton ? inset : Theme.Space.xxs)
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            if showsCloseButton {
-                CloseButton(accessibilityLabel: backAccessibilityLabel, action: onBack)
-                    .keyboardShortcut(.cancelAction)
-                    .padding([.top, .trailing], inset - Theme.Space.xs)
+                content.padding([.horizontal, .bottom], inset).padding(.top, showsCloseButton ? 0 : Theme.Space.xxs)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -72,10 +75,10 @@ struct EventDetailView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
-            heading
-            if detail.emphasis != .none { joinButton }
+            if !showsCloseButton { heading }
+            if detail.joinComesFirst { joinButton }
             if let rsvp = detail.rsvp { rsvpSection(rsvp) }
-            if detail.emphasis == .none { joinButton }
+            if !detail.joinComesFirst { joinButton }
             if hasInformation { information }
             if !detail.participants.isEmpty { participants }
             if let notes = detail.notes {
@@ -96,15 +99,14 @@ struct EventDetailView: View {
     @ViewBuilder
     private var joinButton: some View {
         if let meetingURL = detail.meetingURL {
-            let isProminent = detail.emphasis != .none && detail.rsvp?.current != .needsAction
             Button { openURL(meetingURL) } label: {
                 Label("参加", systemImage: "video.fill")
             }
-            .buttonStyle(ActionButtonStyle(isProminent: isProminent, height: Theme.Size.action, fillsWidth: true))
+            .buttonStyle(ActionButtonStyle(isProminent: detail.isJoinProminent, height: Theme.Size.action, fillsWidth: true))
         }
     }
 
-    /// タイトルと日時。閉じるボタンがあるときは、その分だけ右を空ける。
+    /// タイトルと日時。
     private var heading: some View {
         HStack(alignment: .top, spacing: Theme.Space.m) {
             RoundedRectangle(cornerRadius: Theme.Radius.bar)
@@ -123,7 +125,6 @@ struct EventDetailView: View {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.trailing, showsCloseButton ? Theme.Size.control : 0)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -190,12 +191,12 @@ struct EventDetailView: View {
     private func rsvpSection(_ rsvp: EventRSVPState) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(spacing: Theme.Space.s) {
-                sectionTitle(rsvp.current == .needsAction ? "出欠（未回答）" : "出欠")
+                sectionTitle(detail.awaitsResponse ? "出欠（未回答）" : "出欠")
                 if rsvp.isResponding { LoadingIndicator().frame(height: 0) }
             }
             HStack(spacing: Theme.Space.s) {
                 ForEach(AttendanceResponse.allCases, id: \.self) { response in
-                    rsvpButton(response, isSelected: rsvp.current == response.attendance, awaitsResponse: rsvp.current == .needsAction)
+                    rsvpButton(response, isSelected: rsvp.current == response.attendance, awaitsResponse: detail.awaitsResponse)
                 }
             }
             .disabled(rsvp.isResponding)
@@ -327,7 +328,7 @@ private struct RSVPButtonStyle: ButtonStyle {
             .overlay {
                 if isSelected {
                     RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-                        .strokeBorder(Color.accentColor, lineWidth: Theme.Line.hairline)
+                        .strokeBorder(Theme.Fill.accent, lineWidth: Theme.Line.hairline)
                 }
             }
     }

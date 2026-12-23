@@ -203,10 +203,77 @@ import Testing
         #expect(next.eventDetail?.emphasis == .next)
     }
 
-    @Test func 強調の語() {
-        #expect(EventEmphasis.none.label == nil)
-        #expect(EventEmphasis.next.label == "次の予定")
-        #expect(EventEmphasis.ongoing.label == "進行中")
+    // MARK: 詳細の「参加」の位置と塗り
+
+    @Test(arguments: [("デザインレビュー", true), ("朝会", false), ("夕食", false)])
+    func 参加を先に出して塗るのは次の予定の詳細だけ(title: String, isNext: Bool) async throws {
+        let popover = await Harness().loadedPopover()
+        popover.showDetail(of: try #require(popover.section(of: today).rows.first { $0.title == title }))
+        let detail = try #require(popover.eventDetail)
+        #expect(detail.joinComesFirst == isNext)
+        #expect(detail.isJoinProminent == isNext)
+    }
+
+    /// 次の予定の、回答できる招待。
+    private func invitation(_ attendance: AttendanceStatus = .needsAction) throws -> CalendarEvent {
+        CalendarEvent(
+            accountID: SampleData.workCalendar.accountID, id: try EventID("招待"), calendarID: SampleData.workCalendar.calendarID,
+            title: "招待", schedule: .timed(DateInterval(start: at(24, 13), end: at(24, 14))),
+            participants: [
+                try EventParticipant(name: "主催者", emailAddress: nil, attendance: .accepted, isOrganizer: true),
+                try EventParticipant(name: "自分", emailAddress: nil, attendance: attendance, isCurrentUser: true),
+            ],
+            attendance: attendance
+        )
+    }
+
+    @Test func 次の予定が未回答なら参加を塗らず_回答すると塗る() async throws {
+        let popover = await loaded([try invitation()])
+        popover.showDetail(of: try #require(popover.section(of: today).rows.first))
+        #expect(popover.eventDetail?.emphasis == .next)
+        #expect(popover.eventDetail?.awaitsResponse == true)
+        #expect(popover.eventDetail?.isJoinProminent == false)
+        await popover.respond(.accepted)
+        #expect(popover.eventDetail?.awaitsResponse == false)
+        #expect(popover.eventDetail?.isJoinProminent == true)
+    }
+
+    @Test func 辞退しても参加の位置は変わらず_塗りだけが消える() async throws {
+        let popover = await loaded([try invitation(.accepted)])
+        let row = try #require(popover.section(of: today).rows.first)
+        popover.showDetail(of: row)
+        #expect(popover.eventDetail?.joinComesFirst == true)
+        await popover.respond(.declined)
+        #expect(popover.eventDetail?.emphasis == EventEmphasis.none)
+        #expect(popover.eventDetail?.isJoinProminent == false)
+        #expect(popover.eventDetail?.joinComesFirst == true)
+    }
+
+    @Test func 残り時間の対象から外しても参加の位置は変わらず_開き直すと変わる() async throws {
+        let popover = await Harness().loadedPopover()
+        let row = try #require(popover.section(of: today).rows.first { $0.title == "デザインレビュー" })
+        popover.showDetail(of: row)
+        await popover.setIncludedInCountdown(false)
+        #expect(popover.eventDetail?.isJoinProminent == false)
+        #expect(popover.eventDetail?.joinComesFirst == true)
+        popover.closeDetail()
+        popover.showDetail(of: row)
+        #expect(popover.eventDetail?.joinComesFirst == false)
+    }
+
+    @Test func 一覧の状態の語は_次の予定と未回答を並べる() async throws {
+        let popover = await loaded([try invitation()] + [try timed("後の予定", from: at(24, 15), to: at(24, 16))])
+        let rows = popover.section(of: today).rows
+        #expect(rows.map(\.statusLabels) == [["次の予定", "未回答"], []])
+        let ongoing = await loaded([try invitation()], now: at(24, 13, 30))
+        #expect(ongoing.section(of: today).rows.map(\.statusLabels) == [["進行中", "未回答"]])
+        let declined = await loaded([try invitation(.declined)])
+        #expect(declined.section(of: today).rows.map(\.statusLabels) == [["辞退"]])
+    }
+
+    @Test func 日を丸ごと埋める進行中の予定は_終日の欄でも強調する() async throws {
+        let popover = await loaded([try timed("夜行", from: at(23, 23), to: at(25, 6))])
+        #expect(popover.selectedDaySchedule.allDay.map(\.emphasis) == [.ongoing])
     }
 
     @Test func 時刻の経過で作り直すのは今日と明日の一覧だけ() async throws {

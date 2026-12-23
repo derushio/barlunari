@@ -85,6 +85,9 @@ public struct AgendaRowState: Identifiable, Equatable, Sendable {
     public let countdownMark: CountdownMark
     public let emphasis: EventEmphasis
 
+    /// 時刻の隣に出す状態の語。次の予定か進行中か、出欠の順。
+    public var statusLabels: [String] { [emphasis.label, attendance.label].compactMap { $0 } }
+
     /// VoiceOver に読ませる文。次の予定か進行中か、時刻、タイトル、場所、出欠、残り時間の対象の順。
     public var accessibilityLabel: String {
         [emphasis.label, timeText, title, location, attendance.label, countdownMark.label].compactMap { $0 }.joined(separator: "、")

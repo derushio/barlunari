@@ -145,7 +145,7 @@ struct AgendaRowView: View {
                     .fill(roles.accentColor)
                     .opacity(isQuiet ? CalendarPalette.pastOpacity : 1)
                     .frame(width: Theme.Line.bar)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxxs) {
                     Text(state.title)
                         .font(isQuiet ? Theme.Text.eventQuiet : isEmphasized ? Theme.Text.eventStrong : Theme.Text.event)
                         .foregroundStyle(isQuiet ? Theme.Ink.secondary : Theme.Ink.primary)
@@ -182,7 +182,7 @@ struct AgendaRowView: View {
     /// 時刻、状態の語、残り時間の印、場所。1 つの `Text` にまとめ、一覧のスクロールで作る View を増やさない。
     private var metaLine: Text {
         var line = Text(state.timeText).monospacedDigit()
-        if let label = state.emphasis.label ?? state.attendance.label {
+        for label in state.statusLabels {
             let status = Text(label).font(Theme.Text.metaStrong)
                 .foregroundStyle(state.emphasis == .none ? Theme.Ink.secondary : Theme.Ink.primary)
             line = Text("\(line)  \(status)")
