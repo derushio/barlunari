@@ -585,6 +585,39 @@ final class Harness {
         }
     }
 
+    /// `press` が押下中に撮った PNG。
+    private var pressedImage: Data?
+
+    /// ボタンを押したままの表示を `url` に書き、ボタンの外で離す。押したボタンの操作は実行されない。
+    ///
+    /// AppKit のボタンは mouseDown の中で追跡ループを回すので、撮影と mouseUp は、追跡ループの中でも動くタイマーから行う。
+    func press(x: Double, y: Double, to url: URL) async throws {
+        let point = try windowPoint(x, y)
+        let outside = NSPoint(x: -100, y: -100)
+        deliver(try makeMouse(.mouseMoved, at: point, clickCount: 0, pressure: 0))
+        await pump(0.2)
+        pressedImage = nil
+        let timer = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pressedImage = self.capture()?.png
+                for type in [NSEvent.EventType.leftMouseDragged, .leftMouseUp] {
+                    guard let event = try? self.makeMouse(type, at: outside, pressure: 0) else { continue }
+                    NSApplication.shared.postEvent(event, atStart: false)
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .eventTracking)
+        deliver(try makeMouse(.leftMouseDown, at: point, pressure: 1))
+        while pressedImage == nil, timer.isValid { await pump(0.02) }
+        while let rest = NSApplication.shared.nextEvent(
+            matching: [.leftMouseDragged, .leftMouseUp], until: .distantPast, inMode: .default, dequeue: true
+        ) { deliver(rest) }
+        guard let image = pressedImage else { throw DriverError.message("押下中の表示を撮れなかった") }
+        try image.write(to: url)
+    }
+
     func pressEscape() async throws {
         try await pressKey(characters: "\u{1b}", keyCode: 53, modifiers: [])
     }

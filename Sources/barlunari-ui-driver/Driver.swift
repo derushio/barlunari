@@ -67,6 +67,13 @@ final class Driver {
             case "hover":
                 let (x, y) = try point(words)
                 try harness.hover(x: x, y: y)
+            case "press":
+                let (x, y) = try point(words)
+                step += 1
+                let url = directory.appendingPathComponent("\(String(format: "%03d", step))-press.png")
+                try await harness.press(x: x, y: y, to: url)
+                await harness.settle()
+                return ("step=\(String(format: "%03d", step)) cmd=\"\(command)\" png=\(url.path) state: \(harness.stateSummary)", false)
             case "scroll":
                 guard words.count == 4 || words.count == 5, let x = Double(words[1]), let y = Double(words[2]), let dy = Double(words[3]) else {
                     throw DriverError.message("使い方: scroll <x> <y> <dy> [trackpad|wheel|fling|drag]")
