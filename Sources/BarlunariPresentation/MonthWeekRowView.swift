@@ -364,7 +364,7 @@ enum MonthWeekPainter {
         let inset = MonthWeekShade.selectionInset + 0.5
         let frame = geometry.cellRect(column: column).insetBy(dx: inset, dy: inset)
         context.stroke(
-            Path(roundedRect: frame, cornerRadius: MonthWeekShade.selectionRadius, style: .continuous), with: .color(.accentColor),
+            Path(roundedRect: frame, cornerRadius: MonthWeekShade.selectionRadius, style: .continuous), with: .style(Theme.Fill.accent),
             lineWidth: Theme.Line.hairline
         )
     }
@@ -429,7 +429,7 @@ enum MonthWeekPainter {
         )
         if cell.isToday {
             // 今日は塗りつぶした形（数字だけなら円、月を付けるときは両端が円の帯）にして、色だけで区別しない。
-            context.fill(Path(roundedRect: badge, cornerRadius: numberBadgeHeight / 2), with: .color(.accentColor))
+            context.fill(Path(roundedRect: badge, cornerRadius: numberBadgeHeight / 2), with: .style(Theme.Fill.accent))
         }
         context.draw(resolved, at: CGPoint(x: badge.midX, y: badge.midY), anchor: .center)
     }

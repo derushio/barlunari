@@ -48,7 +48,7 @@ public enum CalendarPalette {
     /// 過去の予定の点と線を描くときの不透明度。点と線がこの値でもウインドウの背景に対して 3:1 以上を保つ。
     public static let pastOpacity: Double = 0.85
     /// 辞退した予定の破線の枠を描くときの不透明度。
-    public static let pastTextOpacity: Double = 0.7
+    public static let declinedBorderOpacity: Double = 0.7
     /// 終わった予定と辞退した予定の、薄い背景を描くときの不透明度。
     public static let pastTintOpacity: Double = 0.5
 

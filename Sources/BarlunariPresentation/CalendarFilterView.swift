@@ -114,7 +114,7 @@ private struct CheckboxButton: NSViewRepresentable {
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton(checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.clicked(_:)))
         button.allowsMixedState = true
-        button.font = .systemFont(ofSize: NSFont.systemFontSize - 1, weight: isBold ? .semibold : .regular)
+        button.font = Theme.Text.checkbox(isBold: isBold)
         button.lineBreakMode = .byTruncatingTail
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         if isBold { button.setAccessibilityHelp("このアカウントのカレンダーをまとめて表示・非表示にします") }
@@ -156,7 +156,7 @@ private struct CheckboxButton: NSViewRepresentable {
         attachment.bounds = CGRect(x: 0, y: -1, width: diameter, height: diameter)
         let result = NSMutableAttributedString(attachment: attachment)
         result.append(NSAttributedString(string: "  " + title))
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize - 1, weight: isBold ? .semibold : .regular)
+        let font = Theme.Text.checkbox(isBold: isBold)
         result.addAttributes([.font: font, .foregroundColor: NSColor.labelColor], range: NSRange(location: 0, length: result.length))
         return result
     }

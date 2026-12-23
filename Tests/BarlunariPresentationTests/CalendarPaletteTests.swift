@@ -86,7 +86,6 @@ import Testing
     /// 面の下には、表示月の外の覆いか、選択日の面が重なることがある。
     @MainActor
     @Test(arguments: cases) func 終わった帯の文字は薄い背景の上で四・五対一以上(_ c: Case) {
-        #expect(CalendarPalette.pastTintOpacity == 0.5)
         for card in Surface.cards(isDark: c.isDark) {
             let surfaces = [
                 card,

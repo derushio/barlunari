@@ -33,7 +33,7 @@ struct ControlSurface: ViewModifier {
                     shape.fill(isPressed ? Theme.Fill.pressed : Theme.Fill.hover)
                 }
             }
-            .opacity(isEnabled ? 1 : 0.45)
+            .opacity(isEnabled ? 1 : Theme.Fill.disabledOpacity)
             .contentShape([.interaction, .focusEffect], shape)
             .onHover { isHovering = $0 }
             .animation(Theme.Motion.hover, value: [isHovered, isPressed])
@@ -66,7 +66,7 @@ struct ActionButtonStyle: ButtonStyle {
             .font(Theme.Text.control)
             .foregroundStyle(isProminent ? Theme.Ink.onAccent : Theme.Ink.primary)
             .lineLimit(1)
-            .padding(.horizontal, Theme.Space.l - 2)
+            .padding(.horizontal, Theme.Space.button)
             .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: height)
             .modifier(ControlSurface(rest: isProminent ? Theme.Fill.accent : Theme.Fill.control, isPressed: configuration.isPressed))
     }
@@ -78,7 +78,7 @@ struct QuietActionButtonStyle: ButtonStyle {
         configuration.label
             .font(Theme.Text.control)
             .foregroundStyle(Theme.Ink.secondary)
-            .padding(.horizontal, Theme.Space.l - 2)
+            .padding(.horizontal, Theme.Space.button)
             .frame(minHeight: Theme.Size.rowAction)
             .modifier(ControlSurface(isPressed: configuration.isPressed))
     }

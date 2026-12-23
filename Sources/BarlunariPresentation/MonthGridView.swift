@@ -100,7 +100,7 @@ private struct WeekRowView: View {
                 )
             }
             if state.isToday {
-                context.fill(Path(ellipseIn: circleRect), with: .color(.accentColor))
+                context.fill(Path(ellipseIn: circleRect), with: .style(Theme.Fill.accent))
             }
             // 数字は翻訳しないので、ローカライズの辞書を引かない verbatim にする。行を描くたびに 7 回引くと、行が見え始めるフレームが重くなる。
             let text = Text(verbatim: String(state.number))

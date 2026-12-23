@@ -120,7 +120,7 @@ struct MonthDetailColumn: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // 広い列の中で内容が端から端まで動かないよう、視差効果の設定によらずフェードにする。
-        .animation(Theme.Motion.disclosure(reduceMotion: true), value: detail != nil || isFilterOpen)
+        .animation(Theme.Motion.fade, value: detail != nil || isFilterOpen)
         .openingURLsThrough(viewModel)
     }
 }
@@ -310,7 +310,7 @@ private struct AllDayItemRow: View {
                     shape.strokeBorder(roles.accentColor, lineWidth: Theme.Line.emphasis)
                 } else if item.attendance != .none {
                     shape.strokeBorder(
-                        roles.accentColor.opacity(isDeclined ? CalendarPalette.pastTextOpacity : 1),
+                        roles.accentColor.opacity(isDeclined ? CalendarPalette.declinedBorderOpacity : 1),
                         style: StrokeStyle(lineWidth: Theme.Line.hairline, dash: Theme.Line.dash)
                     )
                 }
@@ -466,7 +466,7 @@ private struct DayTimelineCanvas: View {
             if attendance != .none, !isSelected {
                 layer.stroke(
                     Path(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), cornerRadius: Theme.Radius.control - 0.5, style: .continuous),
-                    with: .color(roles.accentColor.opacity(isDeclined ? CalendarPalette.pastTextOpacity : 1)),
+                    with: .color(roles.accentColor.opacity(isDeclined ? CalendarPalette.declinedBorderOpacity : 1)),
                     style: StrokeStyle(lineWidth: Theme.Line.hairline, dash: Theme.Line.dash)
                 )
             }

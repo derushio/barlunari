@@ -125,7 +125,7 @@ private struct SettingsStatus<Actions: View>: View {
 
     var body: some View {
         StatusMessage(text: text) { actions }
-            .frame(maxWidth: 360, maxHeight: .infinity)
+            .frame(maxWidth: Theme.Size.statusWidth, maxHeight: .infinity)
             .frame(maxWidth: .infinity)
     }
 }

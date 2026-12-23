@@ -74,8 +74,9 @@ enum Surface {
         let resolved = Self.gray.resolve(in: Self.environment(colorScheme))
         #expect(abs(Double(resolved.red) - value.red) < 0.001)
         #expect(abs(Double(resolved.opacity) - value.alpha) < 0.001)
-        let faded = Self.gray.opacity(0.5).opacity(0.5).resolve(in: Self.environment(colorScheme))
-        #expect(abs(Double(faded.opacity) - value.alpha * 0.25) < 0.001)
+        let faded = Self.gray.opacity(0.5).opacity(0.5)
+        #expect(abs(Double(faded.resolve(in: Self.environment(colorScheme)).opacity) - value.alpha * 0.25) < 0.001)
+        #expect(abs(try #require(faded.value(colorScheme, .standard)).alpha - value.alpha * 0.25) < 0.001)
     }
 
     @Test func システムの色は外観ごとの色を解決する() {
@@ -109,6 +110,20 @@ enum Surface {
             for (name, ink) in Self.inks where name != "primary" {
                 let ratio = Contrast.ratio(Surface.over(ink, on: surface, isDark: isDark, contrast: .increased), surface)
                 #expect(ratio >= 4.5, "\(name) \(isDark ? "dark" : "light") \(ratio)")
+            }
+        }
+    }
+
+    /// 見出し、曜日の行、フッターの文字は、面に載せずにパネルの背景に直接描く。
+    @Test(arguments: [false, true])
+    func 背景に直接描く補助の文字は四・五対一以上(isDark: Bool) {
+        let backgrounds = isDark ? CalendarPaletteTests.darkBackgrounds : CalendarPaletteTests.lightBackgrounds
+        for background in backgrounds.map(Contrast.rgb) {
+            for contrast in [ColorSchemeContrast.standard, .increased] {
+                let ratio = Contrast.ratio(
+                    Surface.over(Theme.Ink.secondary, on: background, isDark: isDark, contrast: contrast), background
+                )
+                #expect(ratio >= 4.5, "\(isDark ? "dark" : "light") \(contrast) \(ratio)")
             }
         }
     }

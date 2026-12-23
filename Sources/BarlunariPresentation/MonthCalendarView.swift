@@ -88,10 +88,10 @@ private struct MonthStatusOverlay: View {
 
     private func panel<Actions: View>(_ text: String, @ViewBuilder actions: () -> Actions) -> some View {
         StatusMessage(text: text, actions: actions)
-            .frame(width: 380)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .frame(width: Theme.Size.statusWidth)
+            .background(Theme.Fill.opaque)
             .card()
-            .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
+            .shadow(.floating)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

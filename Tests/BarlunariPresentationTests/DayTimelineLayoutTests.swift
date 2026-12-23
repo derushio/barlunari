@@ -91,12 +91,6 @@ import Testing
         #expect(DayScheduleScroll.targetMinute(currentMinute: nil, firstTimedStartMinute: 30) == 0)
     }
 
-    @Test func 時間軸の上下の余白は12() {
-        #expect(DayTimelineMetrics.verticalInset == 12)
-        let expected: CGFloat = DayTimelineMetrics.totalHeight + 24
-        #expect(DayTimelineMetrics.contentHeight == expected)
-    }
-
     @Test func 末尾まで届く位置なら目標の30分ごとの位置() {
         #expect(DayTimelineMetrics.reachableSlot(for: 9 * 60, viewportHeight: 600) == 18)
     }

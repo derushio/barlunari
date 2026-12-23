@@ -25,13 +25,14 @@ enum Theme {
         static let control = Font.system(size: 12, weight: .medium)
         /// 選んでいるボタンと、先に目に入れるボタンの文字。
         static let controlStrong = Font.system(size: 12, weight: .semibold)
+        /// カレンダーの一覧のチェックボックスの文字。`NSButton` に渡す、`body` と同じ大きさの値。
+        static func checkbox(isBold: Bool) -> NSFont { .systemFont(ofSize: 12, weight: isBold ? .semibold : .regular) }
         /// 時刻、場所、状態の語、最終更新。
         static let meta = Font.system(size: 11)
         static let metaStrong = Font.system(size: 11, weight: .semibold)
         /// 曜日、時刻の目盛り、月のマス目の時刻。
         static let micro = Font.system(size: 10)
-        static let microStrong = Font.system(size: 10, weight: .semibold)
-        /// コンパクト表示のマス目の日の数字。
+        /// マス目の日の数字。
         static let dayNumber = Font.system(size: 12)
         static let dayNumberStrong = Font.system(size: 12, weight: .semibold)
     }
@@ -39,10 +40,14 @@ enum Theme {
     // MARK: 余白
 
     enum Space {
+        /// 予定の行の、タイトルと時刻の間。
+        static let xxxs: CGFloat = 1
         static let xxs: CGFloat = 2
         static let xs: CGFloat = 4
         static let s: CGFloat = 6
         static let m: CGFloat = 8
+        /// 操作のボタンの、文字の左右。
+        static let button: CGFloat = 10
         static let l: CGFloat = 12
         static let xl: CGFloat = 16
         static let xxl: CGFloat = 24
@@ -66,7 +71,7 @@ enum Theme {
 
     enum Line {
         static let hairline: CGFloat = 1
-        /// 選択とフォーカスの枠。
+        /// 選択の枠。
         static let emphasis: CGFloat = 2
         /// カレンダーの色を示す、左端の線の幅。
         static let bar: CGFloat = 3
@@ -85,6 +90,8 @@ enum Theme {
         static let iconColumn: CGFloat = 16
         /// カレンダーの色の丸。
         static let swatch: CGFloat = 10
+        /// マス目に重ねる案内とエラーの幅。
+        static let statusWidth: CGFloat = 380
     }
 
     /// アイコンの大きさ。
@@ -120,6 +127,8 @@ enum Theme {
         static let clear = ThemeColor(.clear)
         /// 予定一覧、マス目、日の欄、詳細を載せる面。
         static let card = ThemeColor(light: (1, 0.72), dark: (1, 0.06), highLight: (1, 1), highDark: (0, 0.45))
+        /// マス目に重ねる案内とエラーの、下が透けない面。
+        static let opaque = ThemeColor(Color(nsColor: .windowBackgroundColor))
         /// 面の縁の線。
         static let cardBorder = ThemeColor(light: (0, 0.07), dark: (1, 0.08), highLight: (0, 0.55), highDark: (1, 0.60))
         /// 表示月の外のマスに重ねる覆い。
@@ -139,6 +148,23 @@ enum Theme {
         static let selection = accent.opacity(0.16)
         /// 現在時刻の線。
         static let now = ThemeColor(Color(nsColor: .systemRed))
+        /// 無効の部品の不透明度。
+        static let disabledOpacity: Double = 0.45
+    }
+
+    // MARK: 影
+
+    /// 影の色とぼかし。値は不透明度で決め、ライトとダークで同じにする。
+    struct Shadow {
+        let opacity: Double
+        let radius: CGFloat
+        let y: CGFloat
+
+        /// マス目に重ねる案内とエラー。
+        static let floating = Shadow(opacity: 0.18, radius: 16, y: 6)
+        /// 切り替えの、選んでいる側の面。
+        static let thumb = Shadow(opacity: 0.12, radius: 1, y: 0.5)
+        static let none = Shadow(opacity: 0, radius: 0, y: 0)
     }
 
     // MARK: 動き
@@ -146,10 +172,12 @@ enum Theme {
     enum Motion {
         /// ホバーと押下の面の変化。
         static let hover = Animation.easeOut(duration: 0.12)
-        /// 詳細と一覧の開閉、切り替えの移動。
+        /// 詳細と一覧の開閉。
         static func disclosure(reduceMotion: Bool) -> Animation {
-            reduceMotion ? .easeInOut(duration: 0.15) : .snappy(duration: 0.25)
+            reduceMotion ? fade : .snappy(duration: 0.25)
         }
+        /// 位置を動かさない、不透明度だけの切り替え。
+        static let fade = Animation.easeInOut(duration: 0.15)
         /// 詳細と一覧の出入り。視差効果を減らす設定では、移動せずにフェードにする。
         static func disclosureTransition(reduceMotion: Bool) -> AnyTransition {
             reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity)
@@ -160,6 +188,11 @@ enum Theme {
 }
 
 extension View {
+    /// 影を付ける。
+    func shadow(_ shadow: Theme.Shadow) -> some View {
+        self.shadow(color: .black.opacity(shadow.opacity), radius: shadow.radius, y: shadow.y)
+    }
+
     /// 面に載せる。角丸の面、縁の線を付け、はみ出した内容を角丸で切る。
     func card() -> some View {
         background(Theme.Fill.card)
@@ -222,27 +255,24 @@ struct ThemeColor: ShapeStyle, Hashable {
         return copy
     }
 
-    /// `colorScheme` と `contrast` で使う値。システムの色で決めた色は `nil`。
+    /// `colorScheme` と `contrast` で使う、`opacity(_:)` を掛けた値。システムの色で決めた色は `nil`。
     func value(_ colorScheme: ColorScheme, _ contrast: ColorSchemeContrast) -> Value? {
         guard case .adaptive(let light, let dark, let highLight, let highDark) = source else { return nil }
-        return switch (colorScheme == .dark, contrast == .increased) {
+        let value = switch (colorScheme == .dark, contrast == .increased) {
         case (false, false): light
         case (true, false): dark
         case (false, true): highLight
         case (true, true): highDark
         }
+        return Value(red: value.red, green: value.green, blue: value.blue, alpha: value.alpha * opacityFactor)
     }
 
     func resolve(in environment: EnvironmentValues) -> Color.Resolved {
-        var resolved: Color.Resolved
-        switch source {
-        case .color(let light, let dark):
-            resolved = (environment.colorScheme == .dark ? dark : light).resolve(in: environment)
-        case .adaptive:
-            // `adaptive` なら値は必ずある。
-            let value = value(environment.colorScheme, environment.colorSchemeContrast) ?? Value(red: 0, green: 0, blue: 0, alpha: 0)
-            resolved = Color(.sRGB, red: value.red, green: value.green, blue: value.blue, opacity: value.alpha).resolve(in: environment)
+        if let value = value(environment.colorScheme, environment.colorSchemeContrast) {
+            return Color(.sRGB, red: value.red, green: value.green, blue: value.blue, opacity: value.alpha).resolve(in: environment)
         }
+        guard case .color(let light, let dark) = source else { return Color.clear.resolve(in: environment) }
+        var resolved = (environment.colorScheme == .dark ? dark : light).resolve(in: environment)
         resolved.opacity *= Float(opacityFactor)
         return resolved
     }

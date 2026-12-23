@@ -70,7 +70,7 @@ private struct PopoverModeContent: View {
     }
 }
 
-/// コンパクト表示。月のマス目と、予定一覧の面。背景の上に面を 1 つだけ置き、予定一覧を主役にする。
+/// コンパクト表示。月のマス目と、予定一覧の面。面を持つのは予定一覧だけにして、いちばん先に目に入るようにする。
 private struct CompactPopoverView: View {
     let viewModel: CalendarPopoverViewModel
     let openSettings: @MainActor () -> Void
@@ -124,8 +124,6 @@ struct PopoverHeader: View {
 struct DisplayModePicker: View {
     let viewModel: CalendarPopoverViewModel
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         HStack(spacing: 0) {
             segment(.month, systemImage: "calendar", title: "月表示", help: "月表示 (⌘1)", key: "1")
@@ -160,7 +158,7 @@ private struct SegmentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .modifier(ControlSurface(rest: isSelected ? Theme.Fill.thumb : Theme.Fill.clear, isPressed: configuration.isPressed))
-            .shadow(color: .black.opacity(isSelected ? 0.12 : 0), radius: 1, y: 0.5)
+            .shadow(isSelected ? .thumb : .none)
     }
 }
 
