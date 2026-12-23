@@ -282,11 +282,12 @@ private struct AllDayItemRow: View {
         let roles = item.color.paletteRoles(colorScheme)
         let isDeclined = item.attendance == .declined
         let isQuiet = item.isPast || isDeclined
+        let isEmphasized = item.emphasis != .none
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-        let fill = ThemeColor(isSelected ? roles.selectedTintColor : roles.tintColor).opacity(isQuiet ? CalendarPalette.pastTintOpacity : 1)
+        let fill = ThemeColor(isSelected || isEmphasized ? roles.selectedTintColor : roles.tintColor).opacity(isQuiet ? CalendarPalette.pastTintOpacity : 1)
         Button(action: action) {
             HStack(spacing: Theme.Space.s) {
-                Text(item.title).font(isQuiet ? Theme.Text.body : Theme.Text.control).lineLimit(1)
+                Text(item.title).font(isQuiet ? Theme.Text.body : isEmphasized ? Theme.Text.controlStrong : Theme.Text.control).lineLimit(1)
                     .foregroundStyle(isQuiet ? Theme.Ink.secondary : Theme.Ink.primary)
                     .strikethrough(isDeclined)
                 Spacer(minLength: 0)
@@ -322,20 +323,25 @@ private struct AllDayItemRow: View {
     }
 }
 
-/// 時間軸のブロックのホバーの面。カーソルの動きで `DayTimelineCanvas` を描き直さないよう、状態を持つ View を分ける。
-private struct DayTimelineHover: View {
+/// 時間軸のブロックのクリックと、ホバーと押下の面。カーソルの動きで `DayTimelineCanvas` を描き直さないよう、状態を持つ View を分ける。
+/// ボタンと同じく、押したブロックの上で離したときだけ選ぶ。
+private struct DayTimelineInteraction: View {
     /// ブロックの枠。0:00 の罫線を原点とする。
     let frames: [CGRect]
+    /// 選んだブロックの番号を渡す。
+    let onSelect: (Int) -> Void
 
     @State private var hovered: Int?
+    /// 押しているブロック。カーソルがブロックの外に出ている間は `nil`。
+    @GestureState private var pressed: Int?
     @Environment(\.showsHoverState) private var showsHoverState
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            ForEach(frames.indices.filter { showsHoverState || $0 == hovered }, id: \.self) { index in
+            ForEach(frames.indices.filter { showsHoverState || $0 == hovered || $0 == pressed }, id: \.self) { index in
                 RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-                    .fill(Theme.Fill.hover)
+                    .fill(index == pressed ? Theme.Fill.pressed : Theme.Fill.hover)
                     .frame(width: frames[index].width, height: frames[index].height)
                     .offset(x: frames[index].minX, y: frames[index].minY + DayTimelineMetrics.verticalInset)
             }
@@ -343,19 +349,35 @@ private struct DayTimelineHover: View {
         .contentShape(Rectangle())
         .onContinuousHover { phase in
             let index: Int? = switch phase {
-            case .active(let location):
-                // 後に描いたブロックが上に見えるので、後ろから探す。
-                frames.lastIndex { $0.offsetBy(dx: 0, dy: DayTimelineMetrics.verticalInset).contains(location) }
+            case .active(let location): block(at: location)
             case .ended: nil
             }
             if hovered != index { hovered = index }
         }
-        .animation(Theme.Motion.hover, value: hovered)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .updating($pressed) { value, pressed, _ in pressed = clickedBlock(value) }
+                .onEnded { value in
+                    if let index = clickedBlock(value) { onSelect(index) }
+                }
+        )
+        .animation(Theme.Motion.hover, value: [hovered, pressed])
         .accessibilityHidden(true)
+    }
+
+    /// 押し始めた位置と今の位置が同じブロックの上なら、その番号。
+    private func clickedBlock(_ value: DragGesture.Value) -> Int? {
+        let index = block(at: value.startLocation)
+        return index == block(at: value.location) ? index : nil
+    }
+
+    /// `location` のブロックの番号。後に描いたブロックが上に見えるので、後ろから探す。
+    private func block(at location: CGPoint) -> Int? {
+        frames.lastIndex { $0.offsetBy(dx: 0, dy: DayTimelineMetrics.verticalInset).contains(location) }
     }
 }
 
-/// 時間軸の中身。上下の余白を含む高さの 1 つの `Canvas` で描き、クリックは全体で 1 つのジェスチャーにして、位置からブロックを求める。
+/// 時間軸の中身。上下の余白を含む高さの 1 つの `Canvas` で描き、クリックは `DayTimelineInteraction` の 1 つのジェスチャーで受ける。
 ///
 /// 予定ごとに View を作らない。VoiceOver かスイッチコントロールが動いているときだけ、ブロックの位置に透明なボタンの要素を置く。
 private struct DayTimelineCanvas: View {
@@ -379,12 +401,8 @@ private struct DayTimelineCanvas: View {
             if let currentMinute { Self.drawNowLine(minute: currentMinute, in: &context) }
         }
         .frame(height: DayTimelineMetrics.contentHeight)
-        .overlay { DayTimelineHover(frames: blocks.map { Self.frame(of: $0) }) }
-        .contentShape(Rectangle())
-        .onTapGesture { location in
-            let point = CGPoint(x: location.x, y: location.y - DayTimelineMetrics.verticalInset)
-            // 後に描いたブロックが上に見えるので、後ろから探す。
-            if let block = blocks.last(where: { Self.frame(of: $0).contains(point) }) { onSelect(block.id) }
+        .overlay {
+            DayTimelineInteraction(frames: blocks.map { Self.frame(of: $0) }) { onSelect(blocks[$0].id) }
         }
         .overlay(alignment: .topLeading) {
             if isVoiceOverEnabled || isSwitchControlEnabled { accessibilityElements }
