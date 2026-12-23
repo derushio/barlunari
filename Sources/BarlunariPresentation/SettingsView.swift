@@ -2,41 +2,58 @@ import BarlunariApplication
 import BarlunariDomain
 import SwiftUI
 
-/// 設定画面。`SettingsWindowController` のウインドウに置く。
-public struct SettingsView: View {
-    public static let width: CGFloat = 480
-    public static let height: CGFloat = 460
+/// 設定のタブ。
+public enum SettingsTab: CaseIterable, Sendable {
+    case general, calendars, countdown
 
-    public enum Tab: Hashable, Sendable {
-        case general, calendars, countdown
+    /// タブの名前。ウインドウのタイトルにもなる。
+    public var title: String {
+        switch self {
+        case .general: "一般"
+        case .calendars: "カレンダー"
+        case .countdown: "残り時間"
+        }
     }
 
-    @Bindable private var viewModel: SettingsViewModel
-    @State private var selection: Tab
+    var systemImage: String {
+        switch self {
+        case .general: "gearshape"
+        case .calendars: "calendar"
+        case .countdown: "clock"
+        }
+    }
 
-    /// - Parameter initialTab: 最初に開くタブ。スナップショットで各タブを描き分けるために指定できる。
-    public init(viewModel: SettingsViewModel, initialTab: Tab = .general) {
+    /// 内容の高さ。項目の数が決まっているタブは内容に合わせ、カレンダーの数で変わるタブは固定にしてスクロールする。
+    var height: CGFloat {
+        switch self {
+        case .general: 168
+        case .calendars, .countdown: 460
+        }
+    }
+}
+
+/// 設定の 1 つのタブの内容。`SettingsTabViewController` がタブごとに載せる。
+public struct SettingsView: View {
+    public static let width: CGFloat = 480
+
+    private let viewModel: SettingsViewModel
+    private let tab: SettingsTab
+
+    public init(viewModel: SettingsViewModel, tab: SettingsTab) {
         self.viewModel = viewModel
-        self._selection = State(initialValue: initialTab)
+        self.tab = tab
     }
 
     public var body: some View {
-        TabView(selection: $selection) {
-            GeneralSettingsTab(viewModel: viewModel)
-                .tabItem { Label("一般", systemImage: "gearshape") }
-                .tag(Tab.general)
-            CalendarsSettingsTab(viewModel: viewModel)
-                .tabItem { Label("カレンダー", systemImage: "calendar") }
-                .tag(Tab.calendars)
-            CountdownSettingsTab(viewModel: viewModel)
-                .tabItem { Label("残り時間", systemImage: "clock") }
-                .tag(Tab.countdown)
+        Group {
+            switch tab {
+            case .general: GeneralSettingsTab(viewModel: viewModel)
+            case .calendars: CalendarsSettingsTab(viewModel: viewModel)
+            case .countdown: CountdownSettingsTab(viewModel: viewModel)
+            }
         }
-        // TabView はタブの切り替えの部品を枠の上辺に重ねて描く。周りに余白を取らないと、部品がタイトルバーの区切り線に接し、
-        // 枠の線がウインドウの端に重なる。
-        .padding(.top, 12)
-        .padding([.horizontal, .bottom], 20)
-        .frame(width: Self.width, height: Self.height)
+        .formStyle(.grouped)
+        .frame(width: Self.width, height: tab.height)
         .task { await viewModel.load() }
         .onChange(of: viewModel.changeRevision) { Task { await viewModel.refreshIfChangedElsewhere() } }
     }
@@ -48,24 +65,17 @@ private struct GeneralSettingsTab: View {
     var body: some View {
         Form {
             Section {
-                Toggle("ログイン時に起動", isOn: Binding(
-                    get: { viewModel.launchAtLogin },
-                    set: { enabled in Task { await viewModel.setLaunchAtLogin(enabled) } }
-                ))
-                if let error = viewModel.launchAtLoginError {
-                    Text(error).font(.caption).foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Toggle("ログイン時に起動", isOn: Binding(
+                        get: { viewModel.launchAtLogin },
+                        set: { enabled in Task { await viewModel.setLaunchAtLogin(enabled) } }
+                    ))
+                    if let error = viewModel.launchAtLoginError { SettingsErrorText(error) }
                 }
-            }
-            Section {
-                Toggle("辞退した予定を表示", isOn: Binding(
+                Toggle("辞退した予定を一覧と日の欄に表示", isOn: Binding(
                     get: { viewModel.showDeclinedEvents },
                     set: { viewModel.setShowDeclinedEvents($0) }
                 ))
-                Text("オフにすると、辞退した予定を予定の一覧と日の欄から除きます。月のマス目には、この設定によらず出しません。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
                 Picker("週の始まり", selection: Binding(
                     get: { viewModel.firstWeekday },
                     set: { viewModel.setFirstWeekday($0) }
@@ -77,63 +87,96 @@ private struct GeneralSettingsTab: View {
                     }
                 }
                 .pickerStyle(.menu)
-                Text("月のマス目とコンパクト表示の週の先頭の曜日です。「システムの設定に従う」では、「言語と地域」の「週の最初の曜日」に従います。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+    }
+}
+
+/// 操作に失敗したときの文。
+private struct SettingsErrorText: View {
+    private let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(Theme.Text.meta).foregroundStyle(Theme.Ink.error).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// カレンダーの色の丸と名前。
+private struct CalendarNameLabel: View {
+    let calendar: UserCalendar
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: Theme.Space.m) {
+            Circle().fill(calendar.color.paletteRoles(colorScheme).accentColor)
+                .frame(width: Theme.Size.swatch, height: Theme.Size.swatch)
+            Text(calendar.name)
+        }
+    }
+}
+
+/// 読み込み中、案内、エラーを、タブの中央に出す。
+private struct SettingsStatus<Actions: View>: View {
+    let text: String
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        StatusMessage(text: text) { actions }
+            .frame(maxWidth: 360, maxHeight: .infinity)
+            .frame(maxWidth: .infinity)
     }
 }
 
 /// メニューバーの残り時間に含めるカレンダーを選ぶタブ。階層のある設定なので、スイッチでなくチェックボックスを使う。
 private struct CountdownSettingsTab: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Bindable var viewModel: SettingsViewModel
 
     var body: some View {
         switch viewModel.calendarsPhase {
         case .idle, .loading:
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            LoadingIndicator().frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
-            Form { Section { Text(message).foregroundStyle(.secondary) } }
-                .formStyle(.grouped)
+            SettingsStatus(text: message) {}
         case .guide(let guide):
-            Form { Section { Text(guide.message).foregroundStyle(.secondary) } }
-                .formStyle(.grouped)
+            SettingsStatus(text: guide.message) {}
         case .loaded:
-            Form {
-                Section {
-                    Text("チェックを外したカレンダーの予定は、メニューバーの残り時間に含めません。予定の詳細のチェックボックスで、タイトルごとに選んだ設定が優先されます。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(viewModel.calendarSections) { section in
-                    Section(section.title) {
-                        ForEach(section.items) { item in
-                            row(item)
-                        }
+            VStack(alignment: .leading, spacing: 0) {
+                Text("メニューバーの残り時間に含めるカレンダー")
+                    .font(Theme.Text.heading)
+                    .padding(.horizontal, Theme.Space.xxl + Theme.Space.s)
+                    .padding(.top, Theme.Space.l)
+                list
+            }
+        }
+    }
+
+    private var list: some View {
+        Form {
+            ForEach(viewModel.calendarSections) { section in
+                Section(section.title) {
+                    ForEach(section.items) { item in
+                        row(item)
                     }
-                }
-                if !viewModel.excludedCountdownTitles.isEmpty {
-                    Section("残り時間に含めないタイトル") {
-                        ForEach(viewModel.excludedCountdownTitles, id: \.self) { title in
-                            titleRow(title)
-                        }
-                    }
-                }
-                if let error = viewModel.countdownError {
-                    Text(error).font(.caption).foregroundStyle(.red)
                 }
             }
-            .formStyle(.grouped)
+            if !viewModel.excludedCountdownTitles.isEmpty {
+                Section("残り時間に含めないタイトル") {
+                    ForEach(viewModel.excludedCountdownTitles, id: \.self) { title in
+                        titleRow(title)
+                    }
+                }
+            }
+            if let error = viewModel.countdownError { SettingsErrorText(error) }
         }
     }
 
     /// 含めないタイトルの行。タイトルがない予定は「(タイトルなし)」と出す。「含める」を押すと、そのタイトルの選択を消す。
     /// 合成したクリックが届くよう、`.borderless` でなく `.bordered` のボタンにする。
     private func titleRow(_ title: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Theme.Space.m) {
             Text(title.isEmpty ? "(タイトルなし)" : title)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -145,67 +188,52 @@ private struct CountdownSettingsTab: View {
     }
 
     private func row(_ item: CalendarListItem) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Theme.Space.m) {
             Toggle(isOn: Binding(
                 get: { viewModel.isIncludedInCountdown(item.id) },
                 set: { included in Task { await viewModel.setIncludedInCountdown(item.id, isIncluded: included) } }
             )) {
-                HStack(spacing: 8) {
-                    Circle().fill(item.calendar.color.paletteRoles(colorScheme).accentColor).frame(width: 10, height: 10)
-                    Text(item.calendar.name)
-                }
+                CalendarNameLabel(calendar: item.calendar)
             }
             .toggleStyle(.checkbox)
             // 非表示のカレンダーは予定を取得しないので、残り時間にも数えない。
             .disabled(!item.isVisible)
             if !item.isVisible {
                 Spacer()
-                Text("非表示のため含めません")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("非表示").foregroundStyle(Theme.Ink.secondary)
             }
         }
     }
 }
 
 private struct CalendarsSettingsTab: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Bindable var viewModel: SettingsViewModel
 
     var body: some View {
         switch viewModel.calendarsPhase {
         case .idle, .loading:
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            LoadingIndicator().frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
-            Form {
-                Section { Text(message).foregroundStyle(.secondary) }
-                accountsFooter
-            }
-            .formStyle(.grouped)
+            SettingsStatus(text: message) { accountsButton }
         case .guide(let guide):
-            Form {
-                Section {
-                    Text(guide.message).foregroundStyle(.secondary)
+            SettingsStatus(text: guide.message) {
+                VStack(spacing: Theme.Space.m) {
                     // カレンダーがないときの操作は、下の「インターネットアカウント」のボタンと同じなので出さない。
                     if guide != .noCalendars {
-                        HStack {
-                            Spacer()
-                            Button(guide.buttonTitle) { Task { await viewModel.perform(guide) } }
-                                .disabled(viewModel.isRequestingAccess)
-                        }
+                        Button(guide.buttonTitle) { Task { await viewModel.perform(guide) } }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(viewModel.isRequestingAccess)
                     }
+                    accountsButton
                 }
-                accountsFooter
             }
-            .formStyle(.grouped)
         case .loaded:
             Form {
                 ForEach(viewModel.calendarSections) { section in
                     Section(section.title) {
                         ForEach(section.items) { item in
-                            HStack(spacing: 8) {
-                                Circle().fill(item.calendar.color.paletteRoles(colorScheme).accentColor).frame(width: 10, height: 10)
-                                Text(item.calendar.name)
+                            HStack(spacing: Theme.Space.m) {
+                                CalendarNameLabel(calendar: item.calendar)
                                 Spacer()
                                 Toggle(item.calendar.name, isOn: Binding(
                                     get: { item.isVisible },
@@ -218,25 +246,16 @@ private struct CalendarsSettingsTab: View {
                         }
                     }
                 }
-                if let error = viewModel.calendarsError {
-                    Text(error).font(.caption).foregroundStyle(.red)
+                if let error = viewModel.calendarsError { SettingsErrorText(error) }
+                // アカウントの追加と削除、サインインのし直しは、システム設定で行う。
+                Section {
+                    LabeledContent("アカウントの追加とサインイン") { accountsButton }
                 }
-                accountsFooter
             }
-            .formStyle(.grouped)
         }
     }
 
-    /// アカウントの追加と削除、サインインのし直しは、システム設定で行うことの案内。
-    private var accountsFooter: some View {
-        Section {
-            Text("アカウントの追加と削除は、システム設定の「インターネットアカウント」で行います。新しい予定が届かないアカウントは、そこでサインインし直すと同期が再開します。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack {
-                Spacer()
-                Button("「インターネットアカウント」を開く") { viewModel.openInternetAccounts() }
-            }
-        }
+    private var accountsButton: some View {
+        Button("「インターネットアカウント」を開く") { viewModel.openInternetAccounts() }
     }
 }

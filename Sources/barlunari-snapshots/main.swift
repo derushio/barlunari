@@ -172,13 +172,6 @@ enum SnapshotError: Error {
     case renderFailed(String)
 }
 
-/// キーボードのフォーカスの枠を描くために、key のウインドウの中だと伝えられるウインドウ。画面には出さず、`makeKey` も呼ばないので、
-/// 利用者のフォーカスは動かない。`pretendsKey` を最初から `true` にすると、パネルを開いたときの処理が動いて、開いておいた詳細が閉じる。
-final class SnapshotWindow: NSWindow {
-    var pretendsKey = false
-    override var isKeyWindow: Bool { pretendsKey }
-}
-
 /// PNG に描く外観。ファイル名の末尾に `suffix` を付ける。
 struct SnapshotAppearance {
     let suffix: String
@@ -191,13 +184,17 @@ struct SnapshotAppearance {
     static let contrastDark = SnapshotAppearance(suffix: "contrast-dark", name: .accessibilityHighContrastDarkAqua)
 
     static let both = [light, dark]
+
+    static func isHighContrast(_ name: NSAppearance.Name) -> Bool {
+        name == .accessibilityHighContrastAqua || name == .accessibilityHighContrastDarkAqua
+    }
     static let all = [light, dark, contrastLight, contrastDark]
 }
 
 /// `view` を、画面に出さないウィンドウの中で描いて PNG にする。
 @MainActor
 func render(
-    _ view: some View, appearance: NSAppearance.Name, to url: URL, prepare: (@MainActor (SnapshotWindow) async throws -> Void)? = nil
+    _ view: some View, appearance: NSAppearance.Name, to url: URL
 ) async throws {
     // cacheDisplay はウィンドウの背景を含まないため、背景は View の側に敷く。
     // SwiftUI の配色は NSApp の外観に従うので、描く間だけ外観を切り替える。
@@ -205,9 +202,11 @@ func render(
     let hosting = NSHostingView(
         // アプリのパネルは key で開くので、標準のコントロールを、アクティブなウインドウの見た目で描く。
         rootView: view.background(Color(nsColor: .windowBackgroundColor)).environment(\.controlActiveState, .key)
+            // 「コントラストを上げる」の値は、ウインドウの外観からは伝わらず、システムの設定から決まるので、外観に合わせて渡す。
+            .environment(\._colorSchemeContrast, SnapshotAppearance.isHighContrast(appearance) ? .increased : .standard)
     )
     hosting.appearance = NSAppearance(named: appearance)
-    let window = SnapshotWindow(
+    let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
         styleMask: [.borderless],
         backing: .buffered,
@@ -226,10 +225,6 @@ func render(
         await pump(0.05)
     }
     hosting.layoutSubtreeIfNeeded()
-    if let prepare {
-        try await prepare(window)
-        await pump(0.3)
-    }
 
     guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
         throw SnapshotError.renderFailed("bitmapImageRep を作れなかった: \(url.lastPathComponent)")
@@ -602,7 +597,7 @@ func runSnapshots(outputDirectory: URL) async throws {
         await fixture.popover.waitForLoad()
         try await renderBoth(popoverView(fixture), named: "popover-first-weekday-monday")
     }
-    // 「辞退した予定を表示」をオフにした月表示。10 月 24 日の日の欄から辞退した予定が消え、月のマス目にも出ない。
+    // 「辞退した予定を一覧と日の欄に表示」をオフにした月表示。10 月 24 日の日の欄から辞退した予定が消え、月のマス目にも出ない。
     do {
         let fixture = Fixture(events: SampleData.monthViewEvents, displayMode: .month, showDeclinedEvents: false)
         fixture.popover.reload()
@@ -686,12 +681,16 @@ func runSnapshots(outputDirectory: URL) async throws {
     // 設定の一般タブと、2 アカウントのカレンダータブ。
     let settings = Fixture()
     await settings.settings.load()
-    for (name, tab) in [("general", SettingsView.Tab.general), ("calendars", .calendars)] {
-        try await renderBoth(SettingsView(viewModel: settings.settings, initialTab: tab), named: "settings-\(name)")
+    for (name, tab) in [("general", SettingsTab.general), ("calendars", .calendars)] {
+        try await renderBoth(SettingsView(viewModel: settings.settings, tab: tab), named: "settings-\(name)")
     }
-    // アプリと同じタイトルバー付きのウインドウ。タブの切り替えの部品とタイトルバーの間の余白を確かめる。
+    // アプリと同じウインドウ。タブの切り替えの部品と、タブごとの高さを確かめる。
     for appearance in SnapshotAppearance.both {
-        try await renderSettingsWindow(settings.settings, appearance: appearance.name, to: output("settings-window-\(appearance.suffix)"))
+        for (name, tab) in [("general", SettingsTab.general), ("calendars", .calendars), ("countdown", .countdown)] {
+            try await renderSettingsWindow(
+                settings.settings, tab: tab, appearance: appearance.name, to: output("settings-window-\(name)-\(appearance.suffix)")
+            )
+        }
     }
 
     // 設定の「残り時間」タブ。すべて含める状態と、「仕事」を含めず「日本の祝日」（Google）を非表示にした状態。
@@ -706,18 +705,18 @@ func runSnapshots(outputDirectory: URL) async throws {
         )),
     ] {
         await fixture.settings.load()
-        try await renderBoth(SettingsView(viewModel: fixture.settings, initialTab: .countdown), named: name)
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .countdown), named: name)
     }
 
-    // 「辞退した予定を表示」をオフにして保存したあとに開いた一般タブ。
+    // 「辞退した予定を一覧と日の欄に表示」をオフにして保存したあとに開いた一般タブ。
     let settingsDeclinedOff = Fixture(showDeclinedEvents: false)
     await settingsDeclinedOff.settings.load()
-    try await renderBoth(SettingsView(viewModel: settingsDeclinedOff.settings), named: "settings-general-declined-off")
+    try await renderBoth(SettingsView(viewModel: settingsDeclinedOff.settings, tab: .general), named: "settings-general-declined-off")
 
     // 「週の始まり」に月曜日を選んで保存したあとに開いた一般タブ。
     let settingsMonday = Fixture(firstWeekday: .monday)
     await settingsMonday.settings.load()
-    try await renderBoth(SettingsView(viewModel: settingsMonday.settings), named: "settings-general-first-weekday-monday")
+    try await renderBoth(SettingsView(viewModel: settingsMonday.settings, tab: .general), named: "settings-general-first-weekday-monday")
 
     // 設定のカレンダータブの案内。
     let settingsGuides: [(String, Fixture)] = [
@@ -727,7 +726,7 @@ func runSnapshots(outputDirectory: URL) async throws {
     ]
     for (name, fixture) in settingsGuides {
         await fixture.settings.load()
-        try await renderBoth(SettingsView(viewModel: fixture.settings, initialTab: .calendars), named: name)
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .calendars), named: name)
     }
 
     // 進行中の予定がある時刻（14:30。「デザインレビュー」の途中）。
@@ -781,23 +780,23 @@ func runSnapshots(outputDirectory: URL) async throws {
     do {
         let fixture = Fixture(hiddenCalendars: [SampleData.holidayCalendar])
         await fixture.settings.load()
-        try await renderBoth(SettingsView(viewModel: fixture.settings, initialTab: .calendars), named: "settings-calendars-hidden")
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .calendars), named: "settings-calendars-hidden")
     }
     do {
         let fixture = Fixture(suspendsCalendars: true)
-        try await renderBoth(SettingsView(viewModel: fixture.settings, initialTab: .calendars), named: "settings-calendars-loading")
-        try await renderBoth(SettingsView(viewModel: fixture.settings, initialTab: .countdown), named: "settings-countdown-loading")
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .calendars), named: "settings-calendars-loading")
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .countdown), named: "settings-countdown-loading")
     }
     do {
         let fixture = Fixture(status: .denied)
         await fixture.settings.load()
-        try await renderBoth(SettingsView(viewModel: fixture.settings, initialTab: .countdown), named: "settings-countdown-denied")
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .countdown), named: "settings-countdown-denied")
     }
     do {
         let fixture = Fixture(countdownExcludedTitles: ["朝会"], settingsError: CocoaError(.fileWriteUnknown))
         await fixture.settings.load()
         await fixture.settings.setLaunchAtLogin(false)
-        try await renderBoth(SettingsView(viewModel: fixture.settings), named: "settings-general-error")
+        try await renderBoth(SettingsView(viewModel: fixture.settings, tab: .general), named: "settings-general-error")
     }
 
     // 「コントラストを上げる」をオンにした外観。
@@ -809,40 +808,20 @@ func runSnapshots(outputDirectory: URL) async throws {
         fixture.popover.showDetail(of: invitationID)
         try await renderBoth(popoverView(fixture), named: "\(name)-detail-rsvp", appearances: [.contrastLight, .contrastDark])
     }
-    try await renderBoth(SettingsView(viewModel: settings.settings), named: "settings-general", appearances: [.contrastLight, .contrastDark])
+    try await renderBoth(SettingsView(viewModel: settings.settings, tab: .general), named: "settings-general", appearances: [.contrastLight, .contrastDark])
 
-    // キーボードのフォーカス。Tab を送るたびに、次のコントロールへ移る。フォーカスの枠の形を確かめる。
-    func pressTab(_ count: Int) -> @MainActor (SnapshotWindow) async throws -> Void {
-        { window in
-            window.pretendsKey = true
-            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
-            await pump(0.1)
-            for _ in 0..<count {
-                guard let event = NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t",
-                    isARepeat: false, keyCode: 48
-                ) else { throw SnapshotError.renderFailed("Tab のイベントを作れなかった") }
-                window.sendEvent(event)
-                await pump(0.05)
-            }
-        }
-    }
-    for appearance in SnapshotAppearance.both {
-        for count in [1, 3] {
-            let fixture = Fixture()
-            fixture.popover.reload()
-            await fixture.popover.waitForLoad()
-            try await render(
-                popoverView(fixture), appearance: appearance.name, to: output("popover-focus-\(count)-\(appearance.suffix)"), prepare: pressTab(count)
-            )
-        }
+    // 共通の部品の、ホバー中の見た目。すべての部品を同じ状態で描く。
+    for (mode, name) in [(CalendarDisplayMode.compact, "popover"), (.month, "month")] {
+        let fixture = Fixture(events: SampleData.monthViewEvents, displayMode: mode)
+        fixture.popover.reload()
+        await fixture.popover.waitForLoad()
+        try await renderBoth(popoverView(fixture).environment(\.showsHoverState, true), named: "\(name)-hover")
+        fixture.popover.showDetail(of: invitationID)
+        try await renderBoth(popoverView(fixture).environment(\.showsHoverState, true), named: "\(name)-detail-hover")
     }
 }
 
 NSApplication.shared.setActivationPolicy(.prohibited)
-// ボタンにもキーボードのフォーカスが当たる設定で描く。このプロセスの中だけの値で、利用者の設定は変えない。
-UserDefaults.standard.setVolatileDomain(["AppleKeyboardUIMode": 2], forName: UserDefaults.argumentDomain)
 
 let arguments = CommandLine.arguments
 guard arguments.count == 2 else {
@@ -859,14 +838,13 @@ do {
 /// 設定画面を、`SettingsWindowController` と同じタイトルバー付きのウインドウに載せ、タイトルバーを含めて PNG にする。
 /// ウインドウは画面の外に置き、前面にも key にもしない。
 @MainActor
-func renderSettingsWindow(_ viewModel: SettingsViewModel, appearance: NSAppearance.Name, to url: URL) async throws {
+func renderSettingsWindow(_ viewModel: SettingsViewModel, tab: SettingsTab, appearance: NSAppearance.Name, to url: URL) async throws {
     NSApplication.shared.appearance = NSAppearance(named: appearance)
-    let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(viewModel: viewModel)))
-    window.title = "Barlunari の設定"
-    window.styleMask = [.titled, .closable, .miniaturizable]
+    let (window, tabs) = SettingsWindowController.makeWindow(viewModel: viewModel)
+    tabs.select(tab)
     window.appearance = NSAppearance(named: appearance)
     window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
-    await pump(0.25)
+    await pump(0.5)
     // タイトルバーはコンテンツビューの外にあるため、その親のウインドウの枠のビューを描く。
     guard let frameView = window.contentView?.superview,
           let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else {

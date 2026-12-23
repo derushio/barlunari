@@ -51,6 +51,7 @@ final class Harness {
     private var storeSummary = "残り時間に含めないタイトル=0件[] 以前の形式=0件"
     /// `settings open` で作る、設定画面のオフスクリーンのウインドウ。開いている間だけ持つ。
     private var settingsWindow: NSWindow?
+    private var settingsTabs: SettingsTabViewController?
     /// click、hover、scroll、key、screenshot の対象のウインドウ。設定を開いている間は設定画面、そうでなければポップオーバー。
     private var targetWindow: NSWindow { settingsWindow ?? panel }
     private var hosting: NSView { targetWindow.contentView ?? NSView() }
@@ -271,13 +272,7 @@ final class Harness {
     /// 開くたびに `SettingsView` を作り直すので、設定画面を開き直したときに保存した値を表示することも確かめられる。
     func openSettings() async throws {
         guard settingsWindow == nil else { throw DriverError.message("設定はすでに開いている。閉じるには settings close") }
-        let hostingView = NSHostingView(rootView: SettingsView(viewModel: settingsViewModel).background(Color(nsColor: .windowBackgroundColor)))
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: SettingsView.width, height: SettingsView.height),
-            styleMask: [.borderless], backing: .buffered, defer: false
-        )
-        window.contentView = hostingView
-        window.isReleasedWhenClosed = false
+        let (window, tabs) = SettingsWindowController.makeWindow(viewModel: settingsViewModel)
         window.appearance = panel.appearance
         window.alphaValue = 0
         window.ignoresMouseEvents = true
@@ -286,6 +281,17 @@ final class Harness {
         window.setFrameOrigin(panel.frame.origin)
         window.orderBack(nil)
         settingsWindow = window
+        settingsTabs = tabs
+        await settle()
+    }
+
+    /// 設定のタブを選ぶ。名前は `一般`、`カレンダー`、`残り時間`。タブはウインドウのツールバーにあり、内容の座標では押せないため、名前で選ぶ。
+    func selectSettingsTab(named name: String) async throws {
+        guard let settingsTabs else { throw DriverError.message("設定は開いていない。開くには settings open") }
+        guard let tab = SettingsTab.allCases.first(where: { $0.title == name }) else {
+            throw DriverError.message("タブがない: \(name)。\(SettingsTab.allCases.map(\.title).joined(separator: "、")) から選ぶ")
+        }
+        settingsTabs.select(tab)
         await settle()
     }
 
@@ -311,6 +317,7 @@ final class Harness {
         guard let window = settingsWindow else { throw DriverError.message("設定は開いていない。開くには settings open") }
         window.orderOut(nil)
         settingsWindow = nil
+        settingsTabs = nil
     }
 
     // MARK: 同期

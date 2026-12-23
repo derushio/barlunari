@@ -99,7 +99,7 @@ public final class InMemoryDisplayModeStore: DisplayModeStore {
     public var savedModes: [CalendarDisplayMode] { state.withLock { $0.savedModes } }
 }
 
-/// 保存した値を記録するインメモリの「辞退した予定を表示」の保存先。
+/// 保存した値を記録するインメモリの「辞退した予定を一覧と日の欄に表示」の保存先。
 public final class InMemoryShowDeclinedEventsStore: ShowDeclinedEventsStore {
     private struct State {
         var value: Bool?
